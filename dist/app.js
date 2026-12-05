@@ -1,3 +1,5 @@
+import {drawTransition,transitionUI,transitionTypes} from './transitions.js';
+import {speedUI} from './speed-ui.js';
 import {timeline,timelineCaptions,musicTime} from './timeline.js';
 import {captionLayout,canvasPoint} from './caption-layout.js';
 import {render,videoCodecs} from './export.js';
@@ -14,6 +16,7 @@ const styles=[{name:'Classic',font:'Arial',weight:700},{name:'TikTok',font:'Metr
 // media: imported files. clips: pieces of them, in timeline order.
 // A clip's start/end and its captions' times are seconds in the source file.
 // layers: text, videos and photos on top, lowest first (see layers.js). style and colour are for auto captions.
+let updateSpeed=()=>{},updateTransitions=()=>{};
 let media=[],clips=[],layers=[],selected=-1,playhead=0,style=0,colour='#ffffff',musicStart=0;
 let playing=false,switching=false,busy=false;
 const picked=new Set(); // selected clips and layers
@@ -30,7 +33,7 @@ function status(text){
  toastTimer=setTimeout(()=>{if(!busy)$('status').classList.remove('show')},6000);
 }
 function lock(on){
- busy=on;document.body.classList.toggle('busy',on);
+ busy=on;updateSpeed();updateTransitions();document.body.classList.toggle('busy',on);
  if(!on){clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('status').classList.remove('show'),6000)}
  refreshButtons();
 }
@@ -41,8 +44,8 @@ $('stopTask').onclick=()=>stopTask?.();
 // ---------- Undo ----------
 const copyClip=c=>({...c,captions:c.captions.map(t=>({...t,position:t.position&&{...t.position}}))});
 const copyLayer=l=>({...l,position:{...l.position}});
-const snapshot=()=>({clips:clips.map(copyClip),layers:layers.map(copyLayer),musicStart});
-const fingerprint=s=>JSON.stringify([s.clips.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions]),s.layers.map(({src,...l})=>[media.indexOf(src),l]),s.musicStart]);
+const snapshot=()=>({clips:clips.map(copyClip),layers:layers.map(copyLayer),musicStart,hiddenMedia:media.filter(m=>m.hidden)});
+const fingerprint=s=>JSON.stringify([s.clips.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions,c.transitionOut]),s.layers.map(({src,...l})=>[media.indexOf(src),l]),s.musicStart,s.hiddenMedia.map(m=>media.indexOf(m))]);
 let history=[snapshot()],step=0;
 function commit(){
  const state=snapshot();if(fingerprint(state)===fingerprint(history[step]))return;
@@ -50,7 +53,9 @@ function commit(){
 }
 async function travel(to){
  if(busy||!history[to])return;
- pause();step=to;clips=history[step].clips.map(copyClip);layers=history[step].layers.map(copyLayer);musicStart=history[step].musicStart;picked.clear();await settle();
+ pause();step=to;clips=history[step].clips.map(copyClip);layers=history[step].layers.map(copyLayer);musicStart=history[step].musicStart;
+ for(const m of media)m.hidden=history[step].hiddenMedia.includes(m);
+ refreshMedia();picked.clear();await settle();
 }
 $('undo').onclick=()=>travel(step-1);
 $('redo').onclick=()=>travel(step+1);
@@ -204,7 +209,7 @@ function tick(){
   ctx.drawImage(video,(w-vw*r)/2,(h-vh*r)/2,vw*r,vh*r);
   if(!video.srcObject){
    for(const l of layers)if(l.src&&isOn(l,now())){const p=pictureOf(l),b=boxFor(l);if(p)ctx.drawImage(p,b.left,b.top,b.width,b.height)}
-   drawText(ctx,activeCaption(),now());
+   drawText(ctx,activeCaption(),now());drawTransition(ctx,clips,now());
   }
  }
  playLayers(layers,now(),playing&&!video.paused,$('voiceVolume').value/100);
@@ -237,7 +242,8 @@ function refreshTimeline(){
   const el=document.createElement('div'),name=document.createElement('span');
   el.className='clip'+(picked.has(c)?' picked':'');el.draggable=true;el.title=c.src.name;
   el.style.width=(c.end-c.start)*px+'px';if(c.src.thumb)el.style.backgroundImage=`url(${c.src.thumb})`;
-  name.textContent=`${c.src.name}  ${short(c.end-c.start)}`;el.append(name);
+  name.textContent=`${c.src.name}  ${short(c.end-c.start)}${c.speedConfig?"   "+(c.speedConfig.curve?c.speedConfig.preset+" curve":c.speedConfig.points[0]+" "):""}`;el.append(name);
+  if(c.transitionOut&&i<clips.length-1){const badge=document.createElement('b');badge.className='transitionBadge';badge.textContent='><';badge.title=transitionTypes[c.transitionOut.type];el.append(badge)}
   el.onclick=e=>{
    if(busy)return;
    if(e.ctrlKey||e.shiftKey){picked.has(c)?picked.delete(c):picked.add(c)}
@@ -418,16 +424,27 @@ async function insertMedia(items,at){
  clips.splice(at,0,...fresh);selected=at;playhead=offsetOf(at);picked.clear();picked.add(fresh[0]);
  commit();fitTimeline(clips.length===fresh.length);await settle();
 }
+// Keep the source available to timeline clips and undo; removing a library card never deletes a file.
+function removeMedia(m){
+ if(busy||m.hidden||!media.includes(m))return;
+ m.hidden=true;commit();refreshMedia();saveProject();
+ status('Removed from media. Timeline clips are kept. Undo to restore.');
+}
 function refreshMedia(){
- $('mediaDrop').classList.toggle('hasMedia',media.length>0);
- $('mediaList').replaceChildren(...media.map(m=>{
+ const visible=media.filter(m=>!m.hidden);
+ $('mediaDrop').classList.toggle('hasMedia',visible.length>0);
+ $('mediaList').replaceChildren(...visible.map(m=>{
   const item=document.createElement('div'),thumb=document.createElement('div'),length=document.createElement('span'),add=document.createElement('button'),name=document.createElement('p');
-  item.className='mediaItem';item.draggable=true;item.title=m.name;thumb.className='thumb';if(m.thumb)thumb.style.backgroundImage=`url(${m.thumb})`;
+  item.className='mediaItem';item.draggable=true;item.tabIndex=0;item.title=m.name;item.setAttribute('aria-label',m.name+' — press Delete to remove from media');thumb.className='thumb';if(m.thumb)thumb.style.backgroundImage=`url(${m.thumb})`;
+  item.onclick=e=>{if(!e.target.closest('button'))item.focus()};
+  item.onkeydown=e=>{if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();e.stopPropagation();if(!e.repeat)removeMedia(m)}};
   length.textContent=short(m.duration);name.textContent=m.name;add.innerHTML='<svg><use href="#i-plus"/></svg>';add.title='Add to timeline';add.setAttribute('aria-label','Add '+m.name+' to timeline');
   add.onclick=()=>m.image?addOverlay(m,playhead)||status('Add a video first. Photos go on top of it.'):insertMedia([m],clips.length);
   const top=document.createElement('button');top.className='onTop';top.innerHTML='<svg><use href="#i-layers"/></svg>';top.title='Put on top of the video';top.setAttribute('aria-label',`Put ${m.name} on top of the video`);top.hidden=!!m.image;
   top.onclick=()=>addOverlay(m,playhead)||status('Add a video first, then put others on top of it.');item.ondragstart=()=>{dragged={media:m}};item.ondragend=endDrag;
-  thumb.append(length,top,add);item.append(thumb,name);return item;
+  const remove=document.createElement('button');remove.className='removeMedia';remove.innerHTML='<svg><use href="#i-trash"/></svg>';remove.title='Remove from media (keeps timeline clips)';remove.setAttribute('aria-label','Remove '+m.name+' from media');
+  remove.onclick=e=>{e.stopPropagation();removeMedia(m)};
+  thumb.append(length,remove,top,add);item.append(thumb,name);return item;
  }));
 }
 $('file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
@@ -469,9 +486,10 @@ async function cut(kind){
   commit();refresh();return;
  }
  if(t===null){if(c)status('Move the playhead inside a clip first.');return}
+ delete c.speedBase;delete c.speedConfig;
  pause();
  if(kind==='split'){
-  const right=copyClip(c);right.start=t;right.captions=right.captions.filter(x=>x.end>t);
+  const right=copyClip(c);delete c.transitionOut;right.start=t;right.captions=right.captions.filter(x=>x.end>t);
   c.end=t;c.captions=c.captions.filter(x=>x.start<t);
   clips.splice(selected+1,0,right);picked.clear();picked.add(right);
  }else if(kind==='left'){c.start=t;playhead=offsetOf(selected)}
@@ -492,6 +510,7 @@ for(const id of ['start','end'])$(id).onchange=async()=>{
  const c=current();if(!c||busy)return;
  const value=$(id).value===''?c[id]:+$(id).value;
  if(id==='start')c.start=clamp(value,0,c.end-.05);else c.end=clamp(value,c.start+.05,c.src.duration);
+ delete c.speedBase;delete c.speedConfig;
  pause();playhead=offsetOf(selected)+(id==='end'?Math.max(0,c.end-c.start-.04):0);commit();await settle();
 };
 
@@ -507,6 +526,7 @@ function refreshButtons(){
 }
 function choose(l){picked.clear();if(l)picked.add(l);refresh();if(l&&!l.src)openTool('text','styles')}
 function refreshDetails(){
+ updateSpeed();updateTransitions();
  const c=current(),l=pickedLayer();
  $('clipDetails').hidden=!!l;$('layerDetails').hidden=!l;
  if(l){
@@ -715,7 +735,7 @@ $('startExport').onclick=async()=>{
    video:$('videoOn').checked&&{format:$('format').value,codec:$('codec').value,width,height,fit:$('fit').value==='cover'?'cover':'contain',fps:+$('fps').value,bitrate:exportBitrate(),cover:picture},
    audio:$('audioOn').checked&&{format:$('audioFormat').value},
    sound:{clean:cleaning,voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,musicStart,loop:$('musicLoop').checked},
-   text:(out,clip,time,t)=>drawText(out,clip.captions.find(c=>time>=c.start&&time<c.end),t,zoom),
+   text:(out,clip,time,t)=>{drawText(out,clip.captions.find(c=>time>=c.start&&time<c.end),t,zoom);drawTransition(out,clips,t)},
    progress(done){$('exportProgress').value=done;$('exportInfo').textContent=`Exporting… ${Math.floor(done*100)}%`},
   });
   if(picture&&$('videoOn').checked)await (await create('cover.jpg')).write(picture,0);
@@ -750,19 +770,22 @@ $('record').onclick=async()=>{
 // ---------- Projects ----------
 const choices=['ratio','fit','position','voiceVolume','musicVolume'],fresh=Object.fromEntries(choices.map(id=>[id,$(id).value]));
 let project=null,lastSave=''; // project: the open one's id, or null on the home page.
-const projectData=()=>({
- name:$('projectName').value.trim()||'Untitled',length:total(),size:media.reduce((sum,m)=>sum+m.file.size,musicFile?.size||0),
+const projectData=()=>{
+ // Hidden sources are saved only while the timeline still uses them.
+ const sources=media.filter(m=>!m.hidden||clips.some(c=>c.src===m||c.speedBase?.src===m)||layers.some(l=>l.src===m));
+ return {
+ name:$('projectName').value.trim()||'Untitled',length:total(),size:sources.reduce((sum,m)=>sum+m.file.size,musicFile?.size||0),
  choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,cleaning,
- media:media.map(({path,name,duration,aspect,thumb,image})=>({path,name,duration,aspect,thumb,photo:!!image})),
- layers:layers.map(({src,id,...l})=>({...l,media:media.indexOf(src)})),
- clips:clips.map(({src,start,end,captions})=>({media:media.indexOf(src),start,end,captions})),
-});
+ media:sources.map(({path,name,duration,aspect,thumb,image,hidden})=>({path,name,duration,aspect,thumb,photo:!!image,hidden:!!hidden})),
+ layers:layers.map(({src,id,...l})=>({...l,media:sources.indexOf(src)})),
+ clips:clips.map(({src,start,end,captions,speedBase,speedConfig,transitionOut})=>({media:sources.indexOf(src),start,end,captions,speedConfig,transitionOut,speedBase:speedBase&&{...speedBase,src:undefined,media:sources.indexOf(speedBase.src)}})),
+};};
 function projectPicture(){
- if(!clips.length||video.readyState<2)return media[0]?.thumb||'';
+ if(!clips.length||video.readyState<2)return media.find(m=>!m.hidden)?.thumb||'';
  const c=document.createElement('canvas');c.width=320;c.height=320*canvas.height/canvas.width;c.getContext('2d').drawImage(canvas,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8);
 }
 function saveProject(){
- if(!project||!media.length&&!musicFile)return;
+ if(!project||!media.length&&!musicFile&&!lastSave)return;
  const data=projectData(),text=JSON.stringify(data);if(text===lastSave)return;
  const error=desktop.saveProject(project,{...data,thumb:projectPicture()});
  if(error)status("This project couldn't be saved: "+error);else lastSave=text;
@@ -779,7 +802,7 @@ async function fill(saved,files=[]){
  $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();setCleaning(clean);style=Math.max(0,styles.findIndex(s=>s.name===look));
  $('projectName').value=name;setMusic(song?files.at(-1):null);musicStart=songStart;
  media=(saved?.media||[]).map(({photo,...m},i)=>{const url=URL.createObjectURL(files[i]);return {...m,file:files[i],url,image:photo?Object.assign(new Image(),{src:url}):undefined}});
- clips=(saved?.clips||[]).map(({media:i,...c})=>({src:media[i],...c}));
+ clips=(saved?.clips||[]).map(({media:i,...c})=>({src:media[i],...c,speedBase:c.speedBase&&{...c.speedBase,src:media[c.speedBase.media]}}));
  layers=(saved?.layers||[]).map(({media:i,...l})=>({...l,id:Math.random(),...i>=0&&{src:media[i]}}));
  selected=clips.length?0:-1;playhead=0;history=[snapshot()];step=0;
  refreshMedia();openTool('media');document.body.classList.toggle('atHome',!saved);fitTimeline(true);await settle();
@@ -803,11 +826,33 @@ onOpen(openProject);$('createProject').onclick=$('newProject').onclick=newProjec
 
 // ---------- Keyboard ----------
 document.addEventListener('keydown',e=>{
- if(busy||!project||e.target.matches('input:not([type=range]),textarea,select'))return;
+ if(e.defaultPrevented||busy||!project||e.target.matches('input:not([type=range]),textarea,select'))return;
  const key=e.key.toLowerCase(),ctrl=e.ctrlKey;
  const action=ctrl&&key==='z'?()=>travel(e.shiftKey?step+1:step-1):ctrl&&key==='y'?()=>travel(step+1):ctrl&&key==='b'?()=>cut('split'):ctrl?null
   :key===' '?play:key==='delete'||key==='backspace'?removeClips:key==='q'?()=>cut('left'):key==='w'?()=>cut('right'):null;
  if(action){e.preventDefault();if(!e.repeat)action()} // A held key must not delete clip after clip.
 });
 
+
+// Speed is prepared from the original clip, so the existing playback/export paths stay in sync.
+updateSpeed=speedUI({getClip:()=>pickedLayer()?null:current(),isBusy:()=>busy,
+ async apply(points,pitch,config){
+  const c=current();if(!c||busy)return;pause();lock(true);status('Preparing speed change ');
+  try{
+   const base=c.speedBase||{src:c.src,start:c.start,end:c.end,captions:c.captions.map(t=>({...t}))};
+   const result=await desktop.makeSpeed(base.src.path,base.start,base.end,points,pitch);
+   const found=await desktop.openFiles([result.file]);if(!found)throw Error('Could not open the processed clip');
+   const source=await inspect($('reopen').files[0]);source.hidden=true;source.name=base.src.name;media.push(source);
+   const map=t=>{let out=0;for(const part of result.parts){if(t<=part.start)return out;if(t<part.end)return out+(t-part.start)/part.rate;out+=part.duration}return out};
+   c.src=source;c.start=0;c.end=source.duration;c.captions=base.captions.filter(t=>t.end>base.start&&t.start<base.end).map(t=>({...t,start:map(Math.max(0,t.start-base.start)),end:map(Math.min(base.end-base.start,t.end-base.start))}));
+   c.speedBase=base;c.speedConfig={...config,points,pitch};playhead=offsetOf(selected);commit();await settle();saveProject();status('Speed applied. Undo restores the previous version.');
+  }catch(e){status('Speed change failed: '+e.message)}finally{lock(false);updateSpeed()}
+ },
+ async reset(){const c=current();if(!c?.speedBase||busy)return;pause();Object.assign(c,c.speedBase);delete c.speedBase;delete c.speedConfig;playhead=offsetOf(selected);commit();await settle();saveProject();updateSpeed()}
+});
+
+updateTransitions=transitionUI({getClips:()=>clips,getSelected:()=>selected,isBusy:()=>busy,
+ change(i,effect){if(busy||!clips[i+1])return;pause();if(effect)clips[i].transitionOut=effect;else delete clips[i].transitionOut;commit();refresh();saveProject()},
+ async preview(i){if(busy||!clips[i+1])return;pause();await seekTo(Math.max(0,offsetOf(i+1)-(clips[i].transitionOut?.duration||.5)/2-.3));await play()}
+});
 refresh();tick();goHome();

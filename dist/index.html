@@ -73,6 +73,7 @@
    <button data-tool="media" class="active"><svg><use href="#i-media"/></svg>Media</button>
    <button data-tool="audio"><svg><use href="#i-audio"/></svg>Audio</button>
    <button data-tool="text"><svg><use href="#i-text"/></svg>Text</button>
+   <button data-tool="transitions"><svg viewBox="0 0 24 24"><path d="M3 4v16l9-8-9-8ZM21 4v16l-9-8 9-8Z"/></svg>Transitions</button>
    <button data-tool="captions"><svg><use href="#i-captions"/></svg>Captions</button>
   </nav>
 
@@ -120,6 +121,17 @@
     <p class="muted">Listens to your whole video and writes the captions for you. English only. Works offline.</p>
    </div>
    <div class="toolContent" data-subpane="edit" hidden><div id="captionList"></div></div>
+  </div>
+
+  <div class="tool" data-pane="transitions" hidden>
+   <div class="toolContent transitionContent">
+    <h3>Basic transitions</h3>
+    <p id="transitionHelp" class="muted"></p>
+    <label class="transitionField">Between clips<select id="transitionCut" aria-label="Transition cut"></select></label>
+    <div id="transitionChoices"></div>
+    <label class="transitionField">Duration (seconds)<input id="transitionDuration" type="number" min="0.1" max="2" step="0.1" value="0.5"></label>
+    <div class="transitionActions"><button id="transitionPreview">Preview</button><button id="transitionRemove">Remove transition</button></div>
+   </div>
   </div>
  </section>
 
@@ -230,6 +242,7 @@
 
 <p id="status" class="toast" role="status" aria-live="polite"></p>
 <script type="module" src="app.js"></script>
+<script type="module" src="social-preview.js"></script>
 <script src="layout.js" defer></script>
 </body>
 </html>

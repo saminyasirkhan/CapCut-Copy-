@@ -8,6 +8,10 @@ A desktop video editor for Windows, with a layout modelled on CapCut. Everything
 - Projects save by themselves and are listed on the home page
 - Clean up voice: takes out background noise and keeps your voice at an even volume
 - Background music with separate volume controls
+- Remove imported media cards without deleting original files or timeline clips; undo restores them
+- TikTok, YouTube Shorts and Instagram Reels preview overlays (not included in exports)
+- Standard speed from 0.25x to 4x, curve presets and five-point custom curves, with audio pitch control and reset
+- White Flash, White Fade and Fade to Black transitions between clips, with duration controls and export support
 - Camera recording
 - 9:16 and 16:9 export, from 720P to 4K, with a choice of codec, bit rate, frame rate and cover
 
@@ -27,6 +31,9 @@ npm start
 ## Good to know
 
 - Projects point to your original videos, so don't delete those. If you move one, the app asks you where it went.
+- Speed processing requires FFmpeg and FFprobe. Install FFmpeg with `winget install Gyan.FFmpeg`, or make both executables available on PATH. Restart the app after installing.
+- Select a timeline clip, open the right-hand **Speed** tab, adjust the controls and click **Apply speed**. Processing creates a copy in the app's recordings folder; keep that folder to reopen saved speed edits. Curve ramps are approximated in 32 segments.
+- Open **Transitions** in the top-left toolbar, choose a cut and click an effect. Split a single video first to create a cut. These transitions do not change the timeline duration.
 
 ## Files
 

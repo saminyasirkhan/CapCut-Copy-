@@ -27,7 +27,8 @@
       "dist/**/*",
       "main.cjs",
       "preload.cjs",
-      "package.json"
+      "package.json",
+      "speed.cjs"
     ],
     "win": {
       "target": "dir",

@@ -18,7 +18,7 @@ jobs:
           Rename-Item 'Clip Studio/electron.exe' 'Clip Studio.exe'
           Rename-Item 'Clip Studio/LICENSE' 'LICENSE.electron.txt'
           New-Item app -ItemType Directory | Out-Null
-          Copy-Item dist, main.cjs, preload.cjs, package.json app -Recurse
+          Copy-Item dist, main.cjs, preload.cjs, speed.cjs, package.json app -Recurse
           npx asar pack app 'Clip Studio/resources/app.asar'
           Compress-Archive 'Clip Studio' Clip-Studio-Windows.zip
       - name: Publish

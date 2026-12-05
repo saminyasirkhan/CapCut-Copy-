@@ -75,6 +75,7 @@ Object.assign(actions,{
   return files;
  },
 });
+actions.makeSpeed=(file,start,end,points,pitch)=>require('./speed.cjs').makeSpeed(path.join(app.getPath('userData'),'recordings'),file,start,end,points,pitch);
 for(const [name,action] of Object.entries(actions))ipcMain.handle(name,(e,...args)=>action(...args));
 
 app.whenReady().then(()=>{
