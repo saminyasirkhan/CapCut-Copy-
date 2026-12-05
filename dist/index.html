@@ -108,9 +108,10 @@
    </div>
    <div class="toolContent" data-subpane="adjust" hidden>
     <div class="row"><label for="color">Colour</label><input id="color" type="color" value="#ffffff"></div>
+    <label class="slider">Size <output id="textSizeValue">100%</output><input id="textSize" type="range" min="30" max="250" value="100"></label>
     <div class="row"><label for="position">Position</label><select id="position"><option value="0.78">Lower third</option><option value="0.5">Centre</option><option value="0.2">Top</option></select></div>
     <button id="resetPosition" class="wide">Reset this caption's position</button>
-    <p class="muted">Drag a caption in the player to move it. Double-click it to change the words.</p>
+    <p class="muted">Size and colour change the selected text, or all the captions when no text is selected. Drag a caption in the player to move it, and you can move them all at once. Double-click it to change the words.</p>
    </div>
   </div>
 
@@ -141,6 +142,7 @@
    <canvas id="canvas" width="720" height="1280" tabindex="0" hidden aria-label="Video preview. Drag a caption to move it, double-click to edit, or use arrow keys to position."></canvas>
    <div id="selectBox" class="selectBox" hidden><i id="resize" title="Drag to resize"></i></div>
    <input id="overlayEdit" aria-label="Edit caption on video" hidden>
+   <div id="moveAll" class="movePrompt" role="group" aria-label="Move all captions" hidden><span>Move all captions to this spot?</span><button id="moveAllYes" class="primary">Move all</button><button id="moveAllNo">Only this one</button></div>
   </div>
   <div class="transport">
    <span class="time"><b id="time">00:00:00:00</b> / <span id="duration">00:00:00:00</span></span>

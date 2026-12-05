@@ -18,6 +18,8 @@ const styles=[{name:'Classic',font:'Arial',weight:700},{name:'TikTok',font:'Metr
 // layers: text, videos and photos on top, lowest first (see layers.js). style and colour are for auto captions.
 let updateSpeed=()=>{},updateTransitions=()=>{};
 let media=[],clips=[],layers=[],selected=-1,playhead=0,style=0,colour='#ffffff',musicStart=0;
+// captionSize: how big auto captions are, 1 is normal. captionSpot: where they all go once moved together, or null.
+let captionSize=1,captionSpot=null;
 let playing=false,switching=false,busy=false;
 const picked=new Set(); // selected clips and layers
 const pickedLayer=()=>layers.find(l=>picked.has(l));
@@ -44,8 +46,8 @@ $('stopTask').onclick=()=>stopTask?.();
 // ---------- Undo ----------
 const copyClip=c=>({...c,captions:c.captions.map(t=>({...t,position:t.position&&{...t.position}}))});
 const copyLayer=l=>({...l,position:{...l.position}});
-const snapshot=()=>({clips:clips.map(copyClip),layers:layers.map(copyLayer),musicStart,hiddenMedia:media.filter(m=>m.hidden)});
-const fingerprint=s=>JSON.stringify([s.clips.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions,c.transitionOut]),s.layers.map(({src,...l})=>[media.indexOf(src),l]),s.musicStart,s.hiddenMedia.map(m=>media.indexOf(m))]);
+const snapshot=()=>({clips:clips.map(copyClip),layers:layers.map(copyLayer),musicStart,captionSpot,hiddenMedia:media.filter(m=>m.hidden)});
+const fingerprint=s=>JSON.stringify([s.clips.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions,c.transitionOut]),s.layers.map(({src,...l})=>[media.indexOf(src),l]),s.musicStart,s.captionSpot,s.hiddenMedia.map(m=>media.indexOf(m))]);
 let history=[snapshot()],step=0;
 function commit(){
  const state=snapshot();if(fingerprint(state)===fingerprint(history[step]))return;
@@ -53,7 +55,7 @@ function commit(){
 }
 async function travel(to){
  if(busy||!history[to])return;
- pause();step=to;clips=history[step].clips.map(copyClip);layers=history[step].layers.map(copyLayer);musicStart=history[step].musicStart;
+ pause();step=to;clips=history[step].clips.map(copyClip);layers=history[step].layers.map(copyLayer);musicStart=history[step].musicStart;captionSpot=history[step].captionSpot;
  for(const m of media)m.hidden=history[step].hiddenMedia.includes(m);
  refreshMedia();picked.clear();await settle();
 }
@@ -170,7 +172,7 @@ $('play').onclick=play;
 const activeCaption=()=>current()?.captions.find(c=>video.currentTime>=c.start&&video.currentTime<c.end);
 // Text layers each have their own look. Auto captions share one.
 const isText=c=>'color' in c,lookOf=c=>isText(c)?[styles.find(s=>s.name===c.style)||styles[0],c.color]:[styles[style],colour];
-const boxFor=(c,out=ctx)=>c.src?mediaBox(c,canvas.width,canvas.height):captionLayout(out,c.text,lookOf(c)[0],canvas.width,canvas.height,c.position,+$('position').value,c.size);
+const boxFor=(c,out=ctx)=>c.src?mediaBox(c,canvas.width,canvas.height):captionLayout(out,c.text,lookOf(c)[0],canvas.width,canvas.height,c.position||(isText(c)?null:captionSpot),+$('position').value,isText(c)?c.size:captionSize);
 // zoom: how much bigger this canvas is than the player's. Shadows don't scale by themselves.
 function drawCaption(c,ctx,zoom=1){
  const [s,colour]=lookOf(c);ctx.save();ctx.scale(zoom,zoom);
@@ -567,10 +569,16 @@ function refresh(){refreshTimeline();refreshButtons();refreshDetails();refreshCa
 document.fonts.load('600 20px Metropolis').catch(()=>{});
 // Styles and colours change the selected text, or the auto captions when no text is selected.
 const pickedText=()=>layers.find(l=>!l.src&&picked.has(l));
-function showLook(){const [s,c]=lookOf(pickedText()||{});[...$('templates').children].forEach((el,i)=>el.classList.toggle('selected',styles[i]===s));$('color').value=c}
+function showLook(){const [s,c]=lookOf(pickedText()||{});[...$('templates').children].forEach((el,i)=>el.classList.toggle('selected',styles[i]===s));$('color').value=c;
+ $('textSize').value=Math.round((pickedText()?.size??captionSize)*100);$('textSizeValue').textContent=$('textSize').value+'%';
+}
 function setStyle(i){const t=pickedText();if(t)t.style=styles[i].name;else style=i;commit();showLook()}
 $('color').oninput=()=>{const t=pickedText();if(t)t.color=$('color').value;else colour=$('color').value};
 $('color').onchange=commit;
+$('textSize').oninput=()=>{const t=pickedText(),size=$('textSize').value/100;if(t)t.size=size;else captionSize=size;showLook();refreshDetails()};
+$('textSize').onchange=commit;
+// Choosing a preset puts every caption that hasn't been moved by itself there.
+$('position').onchange=()=>{captionSpot=null;commit()};
 styles.forEach((s,i)=>{
  const b=document.createElement('button');b.textContent=s.name;b.style.fontFamily=s.font;b.style.fontWeight=s.weight;b.style.fontStyle=s.italic?'italic':'normal';
  b.onclick=()=>setStyle(i);$('templates').append(b);
@@ -594,13 +602,13 @@ canvas.onpointerdown=e=>{
  if(picked.has(c)?picked.size>1:layers.includes(c)||pickedLayer())choose(layers.includes(c)?c:null);
  if(!c)return;
  e.preventDefault();pause();canvas.focus({preventScroll:true});
- const p=canvasPoint(canvas,e.clientX,e.clientY),b=boxFor(c);drag={c,dx:p.x-b.x,dy:p.y-b.y};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';
+ const p=canvasPoint(canvas,e.clientX,e.clientY),b=boxFor(c);drag={c,dx:p.x-b.x,dy:p.y-b.y,was:JSON.stringify(c.position)};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';
 };
 canvas.onpointermove=e=>{
  if(!drag){canvas.style.cursor=itemAt(e)?'grab':'default';return}
  const p=canvasPoint(canvas,e.clientX,e.clientY);place(drag.c,p.x-drag.dx,p.y-drag.dy);
 };
-canvas.onlostpointercapture=()=>{if(drag){drag=null;canvas.style.cursor='grab';commit()}};
+canvas.onlostpointercapture=()=>{if(drag){const {c,was}=drag;drag=null;canvas.style.cursor='grab';commit();if(JSON.stringify(c.position)!==was)offerMoveAll(c)}};
 canvas.ondblclick=e=>{
  const c=itemAt(e);if(busy||!c||c.src)return;
  pause();editing=c;$('overlayEdit').hidden=false;$('overlayEdit').value=c.text;$('overlayEdit').focus();$('overlayEdit').select();
@@ -609,7 +617,19 @@ canvas.onkeydown=e=>{
  const move={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],c=pickedLayer()||activeCaption();if(busy||!move||!c)return;
  e.preventDefault();const by=e.shiftKey?20:4,b=boxFor(c);place(c,b.x+move[0]*by,b.y+move[1]*by);
 };
-canvas.onkeyup=e=>{if(e.key.startsWith('Arrow'))commit()};
+canvas.onkeyup=e=>{if(e.key.startsWith('Arrow')){commit();const c=activeCaption();if(c&&!pickedLayer())offerMoveAll(c)}};
+let justMoved=null; // The caption that was just moved, while the question is up.
+function offerMoveAll(c){
+ if(isText(c)||c.src||timelineCaptions(clips).length<2)return;
+ justMoved=c;$('moveAll').hidden=false;
+}
+function closeMoveAll(){justMoved=null;$('moveAll').hidden=true}
+$('moveAllYes').onclick=()=>{
+ const c=justMoved;closeMoveAll();if(!c?.position||busy)return;
+ captionSpot={...c.position};for(const clip of clips)for(const t of clip.captions)delete t.position;
+ commit();status('All captions moved. Undo puts them back.');
+};
+$('moveAllNo').onclick=closeMoveAll;
 // The frame around the selected layer, with a corner to resize it by.
 function showSelection(){
  const l=busy||playing?null:pickedLayer(),box=$('selectBox');box.hidden=!l||!isOn(l,now());if(box.hidden)return;
@@ -775,7 +795,7 @@ const projectData=()=>{
  const sources=media.filter(m=>!m.hidden||clips.some(c=>c.src===m||c.speedBase?.src===m)||layers.some(l=>l.src===m));
  return {
  name:$('projectName').value.trim()||'Untitled',length:total(),size:sources.reduce((sum,m)=>sum+m.file.size,musicFile?.size||0),
- choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,cleaning,
+ choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,cleaning,captionSize,captionSpot,
  media:sources.map(({path,name,duration,aspect,thumb,image,hidden})=>({path,name,duration,aspect,thumb,photo:!!image,hidden:!!hidden})),
  layers:layers.map(({src,id,...l})=>({...l,media:sources.indexOf(src)})),
  clips:clips.map(({src,start,end,captions,speedBase,speedConfig,transitionOut})=>({media:sources.indexOf(src),start,end,captions,speedConfig,transitionOut,speedBase:speedBase&&{...speedBase,src:undefined,media:sources.indexOf(speedBase.src)}})),
@@ -796,10 +816,10 @@ setInterval(saveProject,2000);addEventListener('beforeunload',saveProject);
 async function fill(saved,files=[]){
  pause();project=null;await moving?.catch(()=>{});
  for(const m of media)URL.revokeObjectURL(m.url);
- const {choices:chosen=fresh,style:look,colour:ink='#ffffff',musicStart:songStart=0,musicLoop=true,cleaning:clean=false,name='',music:song}=saved||{};
+ const {choices:chosen=fresh,style:look,colour:ink='#ffffff',musicStart:songStart=0,musicLoop=true,cleaning:clean=false,captionSize:size=1,captionSpot:spot=null,name='',music:song}=saved||{};
  for(const id of choices)$(id).value=chosen[id]??fresh[id];
  media=[];clips=[];layers=[];picked.clear();colour=ink;
- $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();setCleaning(clean);style=Math.max(0,styles.findIndex(s=>s.name===look));
+ $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();setCleaning(clean);closeMoveAll();captionSize=size;captionSpot=spot;style=Math.max(0,styles.findIndex(s=>s.name===look));
  $('projectName').value=name;setMusic(song?files.at(-1):null);musicStart=songStart;
  media=(saved?.media||[]).map(({photo,...m},i)=>{const url=URL.createObjectURL(files[i]);return {...m,file:files[i],url,image:photo?Object.assign(new Image(),{src:url}):undefined}});
  clips=(saved?.clips||[]).map(({media:i,...c})=>({src:media[i],...c,speedBase:c.speedBase&&{...c.speedBase,src:media[c.speedBase.media]}}));
