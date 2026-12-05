@@ -3,19 +3,21 @@
 import {ALL_FORMATS,AudioBufferSink,AudioBufferSource,BlobSource,CanvasSink,CanvasSource,Input,MovOutputFormat,Mp4OutputFormat,Output,StreamTarget,WavOutputFormat,getEncodableVideoCodecs} from 'mediabunny';
 import {timeline} from '../dist/timeline.js';
 import {isOn,mediaBox} from '../dist/layers.js';
+import {cleanVoice} from '../dist/voice.js';
 
 const RATE=48000;
 export const videoCodecs=(width,height)=>getEncodableVideoCodecs(['avc','hevc','av1'],{width,height});
 
-// sound: {voice, music, musicFile, musicStart, loop}, volumes 0 to 1.
+// sound: {clean, voice, music, musicFile, musicStart, loop}, volumes 0 to 1.
 async function mix(clips,layers,open,length,sound,signal){
  const ctx=new OfflineAudioContext(2,Math.max(1,Math.ceil(length*RATE)),RATE);
- const play=(buffer,volume,at,loop=false)=>{const source=ctx.createBufferSource(),gain=ctx.createGain();source.buffer=buffer;source.loop=loop;gain.gain.value=volume;source.connect(gain).connect(ctx.destination);source.start(at)};
+ const play=(buffer,volume,at,loop=false,out=ctx.destination)=>{const source=ctx.createBufferSource(),gain=ctx.createGain();source.buffer=buffer;source.loop=loop;gain.gain.value=volume;source.connect(gain).connect(out);source.start(at)};
+ const voice=new GainNode(ctx,{gain:sound.voice}),speech=sound.clean?await cleanVoice(ctx,voice):voice;voice.connect(ctx.destination);
  const parts=[
-  ...timeline(clips).map(({clip,offset,duration})=>({clip,offset,duration,volume:1})),
-  ...layers.filter(l=>!l.src.image&&l.volume).map(l=>({clip:{src:l.src,start:l.from,end:l.from+l.end-l.start},offset:l.start,duration:l.end-l.start,volume:l.volume})),
+  ...timeline(clips).map(({clip,offset,duration})=>({clip,offset,duration,volume:1,out:speech})),
+  ...layers.filter(l=>!l.src.image&&l.volume).map(l=>({clip:{src:l.src,start:l.from,end:l.from+l.end-l.start},offset:l.start,duration:l.end-l.start,volume:l.volume,out:voice})),
  ];
- for(const {clip,offset,duration,volume} of parts){
+ for(const {clip,offset,duration,volume,out:to} of parts){
   const track=await (await open(clip.src.file)).getPrimaryAudioTrack();
   if(!track||!await track.canDecode())continue;
   let out,next=null;
@@ -27,7 +29,7 @@ async function mix(clips,layers,open,length,sound,signal){
    next=at+buffer.length;
    if(at<out.length&&next>0)for(let ch=0;ch<out.numberOfChannels;ch++)out.copyToChannel(buffer.getChannelData(ch).subarray(Math.max(0,-at)),ch,Math.max(0,at));
   }
-  if(out)play(out,sound.voice*volume,offset);
+  if(out)play(out,volume,offset,false,to);
  }
  if(sound.musicFile)play(await ctx.decodeAudioData(await sound.musicFile.arrayBuffer()),sound.music,sound.musicStart,sound.loop);
  return ctx.startRendering();

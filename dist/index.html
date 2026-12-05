@@ -23,6 +23,7 @@
  <symbol id="i-cutright" viewBox="0 0 24 24"><path d="M12 3v18M4.5 6H8v12H4.5"/><path d="M19.5 6H16v12h3.5" stroke-dasharray="2 2.5"/></symbol>
  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9.5 7V4h5v3M6.5 7v13h11V7M10 11v5M14 11v5"/></symbol>
  <symbol id="i-zoomout" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7"/></symbol>
+ <symbol id="i-voice" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></symbol>
  <symbol id="i-zoomin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 12h7M12 8.5v7"/></symbol>
  <symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></symbol>
  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/></symbol>
@@ -171,6 +172,7 @@
    <button id="cutRight" class="icon" aria-label="Delete right of playhead" title="Delete right of playhead (W)" disabled><svg><use href="#i-cutright"/></svg></button>
    <button id="remove" class="icon" aria-label="Delete" title="Delete (Del)" disabled><svg><use href="#i-trash"/></svg></button>
    <i></i><button id="autoCaptions" class="labelled" title="Write captions from the speech in your video"><svg><use href="#i-captions"/></svg>Auto captions</button>
+   <button id="cleanVoice" class="labelled" aria-pressed="false" title="Take out background noise and keep your voice at an even volume"><svg><use href="#i-voice"/></svg>Clean up voice</button>
    <button id="addText" class="labelled" title="Put text on top of the video"><svg><use href="#i-text"/></svg>Text</button>
    <button id="addOverlay" class="labelled" title="Put a video or photo on top of the main one"><svg><use href="#i-layers"/></svg>Overlay</button>
    <input id="overlayFile" type="file" accept="video/*,image/*" multiple hidden>

@@ -3,6 +3,7 @@ import {captionLayout,canvasPoint} from './caption-layout.js';
 import {render,videoCodecs} from './export.js';
 import {freeName,loadProjects,onOpen} from './home.js';
 import {isOn,mediaBox,pictureOf,playLayers,rows} from './layers.js';
+import {cleanVoice} from './voice.js';
 
 const $=id=>document.getElementById(id);
 const video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d',{alpha:false});
@@ -108,19 +109,28 @@ async function settle(){
 
 // ---------- Playback ----------
 const music=new Audio();music.preload='auto';
-let musicURL=null,musicFile=null,musicPath='',audioContext,clipGain,musicGain;
+let musicURL=null,musicFile=null,musicPath='',audioContext,speech,cleaner,clipGain,musicGain;
+let cleaning=false; // Whether "Clean up voice" is on.
 async function setupAudio(){
- audioContext??=new AudioContext();await audioContext.resume();
+ audioContext??=new AudioContext({sampleRate:48000,latencyHint:'balanced'});await audioContext.resume(); // The voice cleaner needs 48 kHz.
  if(!clipGain){
-  const wire=el=>{const gain=audioContext.createGain();audioContext.createMediaElementSource(el).connect(gain);gain.connect(audioContext.destination);return gain};
-  clipGain=wire(video);musicGain=wire(music);
+  const wire=(source,gain)=>{source.connect(gain).connect(audioContext.destination);return gain};
+  speech=audioContext.createMediaElementSource(video);clipGain=wire(speech,audioContext.createGain());
+  musicGain=wire(audioContext.createMediaElementSource(music),audioContext.createGain());
  }
+ if(cleaning)cleaner??=await cleanVoice(audioContext,clipGain);
+ speech.disconnect();speech.connect(cleaning?cleaner:clipGain);
  setVolumes();
 }
 function setVolumes(){
  for(const [id,gain] of [['voiceVolume',clipGain],['musicVolume',musicGain]]){if(gain)gain.gain.value=$(id).value/100;$(id+'Value').textContent=$(id).value+'%'}
 }
 $('voiceVolume').oninput=$('musicVolume').oninput=setVolumes;
+function setCleaning(on){cleaning=on;$('cleanVoice').setAttribute('aria-pressed',on)}
+$('cleanVoice').onclick=async()=>{
+ setCleaning(!cleaning);status(cleaning?'Voice clean-up is on. Press play to hear it.':'Voice clean-up is off.');
+ if(playing)try{await setupAudio()}catch(e){setCleaning(false);status('Voice clean-up did not work: '+e.message)}
+};
 async function startMusic(){
  if(!musicURL||playhead<musicStart)return;
  if(!Number.isFinite(music.duration))await once(music,'loadedmetadata');
@@ -490,7 +500,7 @@ const openTool=(...names)=>document.dispatchEvent(new CustomEvent('showtool',{de
 function refreshButtons(){
  const none=busy||!clips.length;
  for(const id of ['play','export','add','split','cutLeft','cutRight'])$(id).disabled=none;
- $('generate').disabled=$('autoCaptions').disabled=busy;
+ $('generate').disabled=$('autoCaptions').disabled=$('cleanVoice').disabled=busy;
  $('remove').disabled=none||!picked.size;
  $('undo').disabled=busy||step===0;$('redo').disabled=busy||step===history.length-1;
  $('srt').disabled=none||!clips.some(c=>c.captions.length)&&layers.every(l=>l.src);showLook();
@@ -704,7 +714,7 @@ $('startExport').onclick=async()=>{
    clips,create,signal:stop.signal,layers:layers.filter(l=>l.src&&l.start<total()),
    video:$('videoOn').checked&&{format:$('format').value,codec:$('codec').value,width,height,fit:$('fit').value==='cover'?'cover':'contain',fps:+$('fps').value,bitrate:exportBitrate(),cover:picture},
    audio:$('audioOn').checked&&{format:$('audioFormat').value},
-   sound:{voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,musicStart,loop:$('musicLoop').checked},
+   sound:{clean:cleaning,voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,musicStart,loop:$('musicLoop').checked},
    text:(out,clip,time,t)=>drawText(out,clip.captions.find(c=>time>=c.start&&time<c.end),t,zoom),
    progress(done){$('exportProgress').value=done;$('exportInfo').textContent=`Exporting… ${Math.floor(done*100)}%`},
   });
@@ -742,7 +752,7 @@ const choices=['ratio','fit','position','voiceVolume','musicVolume'],fresh=Objec
 let project=null,lastSave=''; // project: the open one's id, or null on the home page.
 const projectData=()=>({
  name:$('projectName').value.trim()||'Untitled',length:total(),size:media.reduce((sum,m)=>sum+m.file.size,musicFile?.size||0),
- choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,
+ choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,cleaning,
  media:media.map(({path,name,duration,aspect,thumb,image})=>({path,name,duration,aspect,thumb,photo:!!image})),
  layers:layers.map(({src,id,...l})=>({...l,media:media.indexOf(src)})),
  clips:clips.map(({src,start,end,captions})=>({media:media.indexOf(src),start,end,captions})),
@@ -763,10 +773,10 @@ setInterval(saveProject,2000);addEventListener('beforeunload',saveProject);
 async function fill(saved,files=[]){
  pause();project=null;await moving?.catch(()=>{});
  for(const m of media)URL.revokeObjectURL(m.url);
- const {choices:chosen=fresh,style:look,colour:ink='#ffffff',musicStart:songStart=0,musicLoop=true,name='',music:song}=saved||{};
+ const {choices:chosen=fresh,style:look,colour:ink='#ffffff',musicStart:songStart=0,musicLoop=true,cleaning:clean=false,name='',music:song}=saved||{};
  for(const id of choices)$(id).value=chosen[id]??fresh[id];
  media=[];clips=[];layers=[];picked.clear();colour=ink;
- $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();style=Math.max(0,styles.findIndex(s=>s.name===look));
+ $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();setCleaning(clean);style=Math.max(0,styles.findIndex(s=>s.name===look));
  $('projectName').value=name;setMusic(song?files.at(-1):null);musicStart=songStart;
  media=(saved?.media||[]).map(({photo,...m},i)=>{const url=URL.createObjectURL(files[i]);return {...m,file:files[i],url,image:photo?Object.assign(new Image(),{src:url}):undefined}});
  clips=(saved?.clips||[]).map(({media:i,...c})=>({src:media[i],...c}));

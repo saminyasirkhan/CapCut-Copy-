@@ -1,16 +1,17 @@
 {
   "name": "clip-studio",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Local talking-head video editor",
   "main": "main.cjs",
   "author": "Clip Studio",
   "scripts": {
     "start": "electron .",
-    "build": "esbuild src/transcribe.js src/export.js --bundle --format=esm --platform=browser --outdir=dist",
+    "build": "esbuild src/transcribe.js src/export.js src/denoise.js --bundle --format=esm --platform=browser --outdir=dist",
     "package": "electron-builder --win portable"
   },
   "devDependencies": {
     "@huggingface/transformers": "^3.8.1",
+    "@shiguredo/rnnoise-wasm": "^2025.1.5",
     "electron": "^39.0.0",
     "electron-builder": "^26.0.0",
     "esbuild": "^0.28.2",

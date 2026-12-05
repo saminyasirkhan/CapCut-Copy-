@@ -6,6 +6,7 @@ A desktop video editor for Windows, with a layout modelled on CapCut. Everything
 - Put text, videos and photos on top of your video, then drag them around, resize them and choose when they show
 - One-click auto captions from English speech, in 11 styles. Works offline. Drag a caption to move it, double-click to edit it
 - Projects save by themselves and are listed on the home page
+- Clean up voice: takes out background noise and keeps your voice at an even volume
 - Background music with separate volume controls
 - Camera recording
 - 9:16 and 16:9 export, from 720P to 4K, with a choice of codec, bit rate, frame rate and cover
@@ -37,9 +38,12 @@ npm start
 | `dist/layers.js` | Text, videos and photos on top of the main video |
 | `src/export.js` | Renders the finished video. `npm run build` bundles it into `dist/export.js` |
 | `preload.cjs` | Lets the editor save files to your PC |
+| `dist/voice.js` and `src/denoise.js` | Clean up voice. `npm run build` bundles the noise remover into `dist/` |
 | `src/transcribe.js` | Speech recognition. `npm run build` bundles it into `dist/` |
 | `qa-app.cjs` | Tests the real app with real videos |
 
 Speech recognition uses [Transformers.js](https://github.com/huggingface/transformers.js) and OpenAI's [Whisper](https://github.com/openai/whisper) model, [converted by onnx-community](https://huggingface.co/onnx-community/whisper-base.en_timestamped).
+
+Clean up voice uses [RNNoise](https://github.com/xiph/rnnoise) (BSD), built for the web by [Shiguredo](https://github.com/shiguredo/rnnoise-wasm) (Apache-2.0).
 
 Exporting uses [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0). The TikTok caption style uses the public-domain Metropolis font.

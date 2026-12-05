@@ -155,6 +155,7 @@ dd input[type=number]{width:84px}
 #zoom{width:120px}
 .labelled{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;background:none}
 .labelled:hover{background:#3a3a3a}
+.labelled[aria-pressed=true]{background:#0e3a40;color:var(--accent)}
 #stopTask{margin-left:10px;background:#b23b3b;color:#fff}
 .tracks{flex:1;min-height:0;display:flex;overflow:auto}
 .lane{position:relative;flex:none;display:flex;flex-direction:column;height:max-content;min-height:100%;min-width:calc(100% - var(--gutter));margin-left:var(--gutter);padding-right:40px}

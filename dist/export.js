@@ -35012,24 +35012,39 @@ function mediaBox(l, w, h) {
   return { x, y, width, height, left: x - width / 2, right: x + width / 2, top: y - height / 2, bottom: y + height / 2 };
 }
 
+// dist/voice.js
+async function cleanVoice(ctx, out) {
+  await ctx.audioWorklet.addModule(new URL("./denoise.js", import.meta.url));
+  const denoise = new AudioWorkletNode(ctx, "denoise", { channelCount: 1, channelCountMode: "explicit", outputChannelCount: [1] });
+  await new Promise((ok, fail) => {
+    denoise.port.onmessage = (e) => e.data ? fail(Error(e.data)) : ok();
+  });
+  const even = new DynamicsCompressorNode(ctx, { threshold: -38, knee: 12, ratio: 4, attack: 5e-3, release: 0.2 }), lift = new GainNode(ctx, { gain: 1.6 });
+  const peaks = new DynamicsCompressorNode(ctx, { threshold: -4, knee: 0, ratio: 20, attack: 1e-3, release: 0.1 });
+  denoise.connect(even).connect(lift).connect(peaks).connect(out);
+  return denoise;
+}
+
 // src/export.js
 var RATE = 48e3;
 var videoCodecs = (width, height) => getEncodableVideoCodecs(["avc", "hevc", "av1"], { width, height });
 async function mix(clips, layers, open, length, sound, signal) {
   const ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil(length * RATE)), RATE);
-  const play = (buffer, volume, at, loop = false) => {
+  const play = (buffer, volume, at, loop = false, out = ctx.destination) => {
     const source = ctx.createBufferSource(), gain = ctx.createGain();
     source.buffer = buffer;
     source.loop = loop;
     gain.gain.value = volume;
-    source.connect(gain).connect(ctx.destination);
+    source.connect(gain).connect(out);
     source.start(at);
   };
+  const voice = new GainNode(ctx, { gain: sound.voice }), speech = sound.clean ? await cleanVoice(ctx, voice) : voice;
+  voice.connect(ctx.destination);
   const parts = [
-    ...timeline(clips).map(({ clip, offset, duration }) => ({ clip, offset, duration, volume: 1 })),
-    ...layers.filter((l) => !l.src.image && l.volume).map((l) => ({ clip: { src: l.src, start: l.from, end: l.from + l.end - l.start }, offset: l.start, duration: l.end - l.start, volume: l.volume }))
+    ...timeline(clips).map(({ clip, offset, duration }) => ({ clip, offset, duration, volume: 1, out: speech })),
+    ...layers.filter((l) => !l.src.image && l.volume).map((l) => ({ clip: { src: l.src, start: l.from, end: l.from + l.end - l.start }, offset: l.start, duration: l.end - l.start, volume: l.volume, out: voice }))
   ];
-  for (const { clip, offset, duration, volume } of parts) {
+  for (const { clip, offset, duration, volume, out: to } of parts) {
     const track = await (await open(clip.src.file)).getPrimaryAudioTrack();
     if (!track || !await track.canDecode()) continue;
     let out, next = null;
@@ -35040,7 +35055,7 @@ async function mix(clips, layers, open, length, sound, signal) {
       next = at + buffer.length;
       if (at < out.length && next > 0) for (let ch = 0; ch < out.numberOfChannels; ch++) out.copyToChannel(buffer.getChannelData(ch).subarray(Math.max(0, -at)), ch, Math.max(0, at));
     }
-    if (out) play(out, sound.voice * volume, offset);
+    if (out) play(out, volume, offset, false, to);
   }
   if (sound.musicFile) play(await ctx.decodeAudioData(await sound.musicFile.arrayBuffer()), sound.music, sound.musicStart, sound.loop);
   return ctx.startRendering();
