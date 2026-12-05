@@ -1,13 +1,12 @@
 import {timeline,timelineCaptions,musicTime} from './timeline.js';
 import {captionLayout,canvasPoint} from './caption-layout.js';
-import {standardMp4} from './mp4.js';
+import {render,videoCodecs} from './export.js';
 
 const $=id=>document.getElementById(id);
-// alpha:false matters for export: with transparency on, colours shift and 16:9 videos lose frames.
 const video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d',{alpha:false});
 const clamp=(n,low,high)=>Math.max(low,Math.min(high,n));
 
-const styles=[{name:'Classic',font:'Arial',weight:700},{name:'BIG ENERGY',font:'Arial',weight:900,upper:true,stroke:10},{name:'Neon',font:'Arial',weight:700,glow:true},{name:'The Highlight',font:'Arial',weight:700,bg:'#c7f18e',ink:'#16210e'},{name:'Editorial',font:'Georgia',weight:400},{name:'Typewriter',font:'monospace',weight:500,bg:'#111111'},{name:'Pop',font:'Arial',weight:900,upper:true,shadow:'#ec4785',stroke:5},{name:'Cinema',font:'Georgia',weight:400,italic:true},{name:'Subtitle',font:'Arial',weight:400,bg:'#000000bb',small:true},{name:'Sticker',font:'Arial',weight:900,bg:'#ffffff',ink:'#171717',italic:true}];
+const styles=[{name:'Classic',font:'Arial',weight:700},{name:'TikTok',font:'Metropolis, Arial',weight:600,size:.085,line:.98,crisp:true},{name:'BIG ENERGY',font:'Arial',weight:900,upper:true,stroke:10},{name:'Neon',font:'Arial',weight:700,glow:true},{name:'The Highlight',font:'Arial',weight:700,bg:'#c7f18e',ink:'#16210e'},{name:'Editorial',font:'Georgia',weight:400},{name:'Typewriter',font:'monospace',weight:500,bg:'#111111'},{name:'Pop',font:'Arial',weight:900,upper:true,shadow:'#ec4785',stroke:5},{name:'Cinema',font:'Georgia',weight:400,italic:true},{name:'Subtitle',font:'Arial',weight:400,bg:'#000000bb',small:true},{name:'Sticker',font:'Arial',weight:900,bg:'#ffffff',ink:'#171717',italic:true}];
 
 // media: imported files. clips: pieces of them, in timeline order.
 // A clip's start/end and its captions' times are seconds in the source file.
@@ -101,12 +100,11 @@ async function settle(){
 
 // ---------- Playback ----------
 const music=new Audio();music.preload='auto';
-let musicURL=null,audioContext,clipGain,musicGain,audioDest;
+let musicURL=null,musicFile=null,audioContext,clipGain,musicGain;
 async function setupAudio(){
  audioContext??=new AudioContext();await audioContext.resume();
  if(!clipGain){
-  audioDest=audioContext.createMediaStreamDestination();
-  const wire=el=>{const gain=audioContext.createGain();audioContext.createMediaElementSource(el).connect(gain);gain.connect(audioDest);gain.connect(audioContext.destination);return gain};
+  const wire=el=>{const gain=audioContext.createGain();audioContext.createMediaElementSource(el).connect(gain);gain.connect(audioContext.destination);return gain};
   clipGain=wire(video);musicGain=wire(music);
  }
  setVolumes();
@@ -147,17 +145,18 @@ $('play').onclick=play;
 
 // ---------- Drawing ----------
 const activeCaption=()=>current()?.captions.find(c=>video.currentTime>=c.start&&video.currentTime<c.end);
-const boxFor=c=>captionLayout(ctx,c.text,styles[style],canvas.width,canvas.height,c.position,+$('position').value);
-function drawCaption(c){
- const s=styles[style],colour=$('color').value;ctx.save();
- const {size,lines,x,y,lh}=boxFor(c);ctx.textAlign='center';ctx.textBaseline='middle';
+const boxFor=(c,out=ctx)=>captionLayout(out,c.text,styles[style],canvas.width,canvas.height,c.position,+$('position').value);
+// zoom: how much bigger this canvas is than the player's. Shadows don't scale by themselves.
+function drawCaption(c,ctx,zoom=1){
+ const s=styles[style],colour=$('color').value;ctx.save();ctx.scale(zoom,zoom);
+ const {size,lines,x,y,lh}=boxFor(c,ctx);ctx.textAlign='center';ctx.textBaseline='middle';
  lines.forEach((line,i)=>{
   const cy=y+(i-(lines.length-1)/2)*lh,width=ctx.measureText(line).width;
   if(s.bg){ctx.fillStyle=s.bg;ctx.fillRect(x-width/2-size*.3,cy-lh/2,width+size*.6,lh)}
   ctx.lineJoin='round';ctx.strokeStyle='#121212';ctx.lineWidth=s.stroke||size*.1;
-  if(s.glow){ctx.shadowColor=colour;ctx.shadowBlur=25}
-  else if(s.shadow){ctx.shadowColor=s.shadow;ctx.shadowOffsetX=5;ctx.shadowOffsetY=5}
-  else{ctx.shadowColor='#000';ctx.shadowBlur=5}
+  if(s.glow){ctx.shadowColor=colour;ctx.shadowBlur=25*zoom}
+  else if(s.shadow){ctx.shadowColor=s.shadow;ctx.shadowOffsetX=ctx.shadowOffsetY=5*zoom}
+  else if(!s.crisp){ctx.shadowColor='#000';ctx.shadowBlur=5*zoom}
   if(!s.bg)ctx.strokeText(line,x,cy);
   ctx.fillStyle=s.ink&&colour==='#ffffff'?s.ink:colour;ctx.fillText(line,x,cy);
  });
@@ -178,7 +177,7 @@ function tick(){
   ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
   const vw=video.videoWidth,vh=video.videoHeight,r=$('fit').value==='cover'?Math.max(w/vw,h/vh):Math.min(w/vw,h/vh);
   ctx.drawImage(video,(w-vw*r)/2,(h-vh*r)/2,vw*r,vh*r);
-  const caption=!video.srcObject&&activeCaption();if(caption)drawCaption(caption);
+  const caption=!video.srcObject&&activeCaption();if(caption)drawCaption(caption,ctx);
  }
  $('time').textContent=timecode(playhead);
  $('playhead').style.transform=`translateX(${playhead*scale()}px)`;
@@ -320,7 +319,7 @@ $('file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
 
 function setMusic(file){
  if(busy)return;pause();if(musicURL)URL.revokeObjectURL(musicURL);
- musicURL=file&&URL.createObjectURL(file);$('musicName').textContent=file?file.name:'No music added';$('removeMusic').disabled=!file;
+ musicFile=file;musicURL=file&&URL.createObjectURL(file);$('musicName').textContent=file?file.name:'No music added';$('removeMusic').disabled=!file;
  if(file){music.src=musicURL;openTool('audio','music')}else{music.removeAttribute('src');music.load()}
  refreshTimeline();
 }
@@ -396,6 +395,8 @@ function refreshCaptions(){
 function refresh(){refreshTimeline();refreshButtons();refreshDetails();refreshCaptions()}
 
 // ---------- Captions ----------
+// The canvas doesn't load web fonts by itself.
+document.fonts.load('600 20px Metropolis').catch(()=>{});
 styles.forEach((s,i)=>{
  const b=document.createElement('button');b.textContent=s.name;b.style.fontFamily=s.font;b.style.fontWeight=s.weight;b.style.fontStyle=s.italic?'italic':'normal';b.className=i===0?'selected':'';
  b.onclick=()=>{style=i;[...$('templates').children].forEach((el,j)=>el.classList.toggle('selected',j===i))};$('templates').append(b);
@@ -475,7 +476,7 @@ $('generate').onclick=$('autoCaptions').onclick=autoCaption;
 // ---------- Canvas shape ----------
 $('ratio').onchange=()=>{
  const portrait=$('ratio').value==='portrait';canvas.width=portrait?720:1280;canvas.height=portrait?1280:720;
- $('ratioText').textContent=portrait?'9:16':'16:9';$('dimensions').textContent=`${canvas.width} × ${canvas.height}`;
+ $('ratioText').textContent=portrait?'9:16':'16:9';
 };
 $('fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen().catch(e=>status(e.message));
 
@@ -488,47 +489,78 @@ $('srt').onclick=()=>{
  const stamp=t=>new Date(t*1000).toISOString().slice(11,23).replace('.',',');
  download(new Blob([timelineCaptions(clips).map((c,i)=>`${i+1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}\n`).join('\n')],{type:'text/plain'}),saveName('srt'));
 };
+
+// ---------- Export ----------
+let exporting=null,exported=null,cover=null;
+const exportSize=()=>{const short=+$('resolution').value,long=short*16/9;return canvas.width<canvas.height?[short,long]:[long,short]};
+function exportBitrate(){
+ const [w,h]=exportSize(),fps=+$('fps').value;
+ return Math.round(8e6*(w*h/2073600)**.8*(fps>30?1.5:1)*($('codec').value==='avc'?1:.65)*$('bitrate').value);
+}
+async function refreshExport(){
+ const [w,h]=exportSize(),can=await videoCodecs(w,h);
+ for(const o of $('codec').options)o.hidden=o.disabled=!can.includes(o.value);
+ if(!can.includes($('codec').value))$('codec').value=can[0]||'avc';
+ const s=Math.max(1,Math.round(total())),on=$('videoOn').checked,wav=$('audioFormat').value==='wav';
+ const bits=(on?exportBitrate()+192000:0)+($('audioOn').checked?(wav?1536000:192000):0),mb=bits*total()/8e6;
+ $('exportInfo').textContent=`Duration: ${s>59?Math.floor(s/60)+'m ':''}${s%60}s | Size: about ${mb<10?Math.max(.1,mb).toFixed(1):Math.round(mb)} MB`;
+ $('startExport').disabled=!on&&!$('audioOn').checked;
+}
+function showCover(){const c=$('cover');c.width=canvas.width;c.height=canvas.height;c.getContext('2d').drawImage(canvas,0,0)}
+// 'ready' to choose settings, 'working', or 'done'.
+function exportStage(stage){
+ $('exportOptions').disabled=$('editCover').disabled=$('coverTime').disabled=stage!=='ready';
+ $('exportProgress').hidden=stage!=='working';$('startExport').hidden=stage==='working';
+ $('startExport').textContent=stage==='done'?'Open folder':'Export';$('closeExport').textContent=stage==='done'?'Close':'Cancel';
+}
 $('export').onclick=async()=>{
  if(busy||!clips.length)return;
- pause();lock(true);const back=playhead,chunks=[];let cancelled=false,stream,recorder;
- setStop('Stop export',()=>{cancelled=true});document.title='Exporting – Clip Studio'; // main.cjs blocks minimising while this is set.
- try{
-  await setupAudio();stream=canvas.captureStream(30);audioDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t.clone()));
-  const mimeType=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus'].find(m=>MediaRecorder.isTypeSupported(m));
-  recorder=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:6000000});recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-  const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=e=>reject(e.error)});
-  // Warm up the encoder on a throwaway recording, or the real one opens with a freeze.
-  await showClip(0,clips[0].start);
-  const warm=new MediaRecorder(stream,{mimeType,videoBitsPerSecond:6000000}),warmed=new Promise(r=>{warm.onstop=r});
-  warm.start();await new Promise(r=>setTimeout(r,600));warm.stop();await warmed;
-  for(let i=0;i<clips.length&&!cancelled;i++){
-   const c=clips[i];await showClip(i,c.start);await new Promise(r=>requestAnimationFrame(r));
-   const moving=new Promise(r=>video.requestVideoFrameCallback(r));
-   await video.play();await startMusic();await Promise.race([moving,new Promise(r=>setTimeout(r,1000))]);
-   if(recorder.state==='inactive')recorder.start(250);else recorder.resume();
-   const limit=Date.now()+(c.end-c.start+30)*1000;
-   await new Promise((resolve,reject)=>{const timer=setInterval(()=>{
-    status(`Exporting… ${Math.round(playhead/total()*100)}%. You can use other apps, but don't minimise this one.`);
-    if(cancelled||video.currentTime>=c.end||video.ended){clearInterval(timer);resolve()}
-    else if(Date.now()>limit){clearInterval(timer);reject(Error('playback stalled'))}
-   },20)});
-   if(recorder.state==='recording')recorder.pause();
-   video.pause();music.pause();
-  }
-  recorder.stop();await stopped;
-  if(!cancelled){
-   const mp4=recorder.mimeType.includes('mp4');let file=new Blob(chunks,{type:recorder.mimeType});
-   // The recording already plays; if it can't be tidied up, save it as it is.
-   if(mp4)try{file=await standardMp4(file)}catch(e){console.warn('Saved the recording unconverted:',e.message)}
-   download(file,saveName(mp4?'mp4':'webm'));
-  }
-  status(cancelled?'Export stopped.':'Video exported.');
- }catch(e){if(recorder&&recorder.state!=='inactive')recorder.stop();status('Export failed: '+e.message)}
- finally{
-  video.pause();music.pause();stream?.getTracks().forEach(t=>t.stop());setStop();lock(false);document.title='Clip Studio';
-  seekTo(back).catch(e=>status(e.message));
- }
+ pause();lock(true);exported=cover=null;exportStage('ready');
+ $('exportName').value=$('projectName').value;$('coverPick').hidden=true;$('coverTime').max=total();$('coverTime').value=playhead;
+ $('exportTo').textContent=$('exportTo').title=await desktop.exportFolder();
+ await refreshExport();showCover();$('exportBox').showModal();$('startExport').focus();
 };
+$('exportOptions').onchange=refreshExport;
+$('exportName').oninput=()=>{$('projectName').value=$('exportName').value};
+$('pickFolder').onclick=async()=>{$('exportTo').textContent=$('exportTo').title=await desktop.pickFolder()};
+$('editCover').onclick=()=>{$('coverPick').hidden=!$('coverPick').hidden};
+let coverSeek=null;
+$('coverTime').oninput=async()=>{
+ cover=true;if(coverSeek)return;
+ // Follow the slider one frame at a time, and finish on wherever it stopped.
+ for(let t;t!==$('coverTime').value;){t=$('coverTime').value;coverSeek=seekTo(Math.min(+t,total()-.05)).catch(()=>{});await coverSeek;await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);showCover()}
+ coverSeek=null;
+};
+$('startExport').onclick=async()=>{
+ if(exported)return desktop.showFile(exported);
+ await coverSeek;
+ const stop=exporting=new AbortController(),made=[],[width,height]=exportSize(),zoom=width/canvas.width;
+ const create=async extension=>{const {id,file}=await desktop.createFile(saveName(extension));made.push({id,file});return {write:(data,position)=>desktop.writeFile(id,data,position)}};
+ exportStage('working');$('exportProgress').value=0;$('exportInfo').textContent='Getting the sound ready…';
+ try{
+  const picture=cover&&new Uint8Array(await (await new Promise(r=>$('cover').toBlob(r,'image/jpeg',.92))).arrayBuffer());
+  await render({
+   clips,create,signal:stop.signal,
+   video:$('videoOn').checked&&{format:$('format').value,codec:$('codec').value,width,height,fit:$('fit').value==='cover'?'cover':'contain',fps:+$('fps').value,bitrate:exportBitrate(),cover:picture},
+   audio:$('audioOn').checked&&{format:$('audioFormat').value},
+   sound:{voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,loop:$('musicLoop').checked},
+   caption(out,clip,time){const c=clip.captions.find(c=>time>=c.start&&time<c.end);if(c)drawCaption(c,out,zoom)},
+   progress(done){$('exportProgress').value=done;$('exportInfo').textContent=`Exporting… ${Math.floor(done*100)}%`},
+  });
+  if(picture&&$('videoOn').checked)await (await create('cover.jpg')).write(picture,0);
+  for(const f of made)await desktop.finishFile(f.id);
+  exported=made.find(f=>f.file.endsWith($('format').value))?.file||made[0].file;exportStage('done');$('exportInfo').textContent='Saved to '+exported;
+ }catch(e){
+  for(const f of made)await desktop.discardFile(f.id);
+  exportStage('ready');await refreshExport();if(!stop.signal.aborted)$('exportInfo').textContent='Export failed: '+e.message;
+ }finally{exporting=null}
+};
+// Cancel stops an export first, then closes the box.
+$('closeExport').onclick=()=>{
+ if(exporting)return exporting.abort();
+ $('exportBox').close();lock(false);seekTo(playhead).catch(e=>status(e.message));
+};
+$('exportBox').oncancel=e=>{e.preventDefault();$('closeExport').onclick()};
 
 // ---------- Camera ----------
 $('record').onclick=async()=>{

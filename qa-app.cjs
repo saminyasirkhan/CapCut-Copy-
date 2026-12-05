@@ -1,7 +1,8 @@
 // Drives the real app with real media, mouse and keyboard. Run: electron qa-app.cjs <output folder> <video> <video> <music>
-const {app,session}=require('electron'),fs=require('fs'),path=require('path');
+const {app}=require('electron'),fs=require('fs'),path=require('path');
 const [out,v1,v2,song]=process.argv.slice(-4);
-app.setPath('userData',path.join(out,'profile'));
+const profile=path.join(out,'profile');app.setPath('userData',profile);fs.mkdirSync(profile,{recursive:true});fs.writeFileSync(path.join(profile,'settings.json'),JSON.stringify({folder:out}));
+app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));let failed=0;
 const check=(name,ok,info='')=>{if(!ok)failed++;console.log((ok?'PASS ':'FAIL ')+name+(ok?'':'  '+JSON.stringify(info)))};
 app.on('browser-window-created',(_,win)=>{
@@ -18,7 +19,7 @@ app.on('browser-window-created',(_,win)=>{
   const names=()=>js(`[...document.querySelectorAll('.clip span')].map(e=>e.textContent.split('  ')[0][0]+e.textContent.slice(-5))`);
   const time=()=>js(`document.getElementById('time').textContent`);
   const rulerAt=async s=>{const p=await js(`(()=>{const r=document.getElementById('ruler').getBoundingClientRect();return {x:r.left+${s}*2*100**(document.getElementById('zoom').value/100),y:r.top+10}})()`);await press(p.x,p.y);await wait(600)};
-  wc.debugger.attach();await cdp('DOM.enable');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});await wait(700);
+  wc.debugger.attach();await cdp('DOM.enable');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});win.restore();win.setPosition(-6000,0);win.showInactive();await wait(700); // Off-screen, out of the tester's way.
   await shot('1-empty');
   await files('#file',[v1,v2]);let n=await names();check('import two videos',n.length===2,n);await shot('2-imported');
   const px=await js(`(()=>{const c=document.getElementById('canvas');return [...c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data].slice(0,3)})()`);check('player shows the picture after import',px.some(v=>v>30),px);
@@ -43,10 +44,13 @@ app.on('browser-window-created',(_,win)=>{
   await rulerAt(0);await key(' ','Space',32);await wait(1500);const t1=await time();check('Space plays',t1>'00:00:01',t1);
   await wait(6500);const t2=await time();check('plays across cuts to the next clip',t2>'00:00:06',t2);await key(' ','Space',32);const t3=await time();await wait(400);check('Space pauses',t3===await time());
   await js(`(()=>{const r=document.getElementById('ratio');r.value='landscape';r.onchange()})()`);await shot('7-landscape');
-  const saved=new Promise(r=>session.defaultSession.on('will-download',(e,item)=>{const f=path.join(out,item.getFilename());item.setSavePath(f);item.once('done',(_,s)=>r([f,s]))}));
-  await click('#export');await wait(2000);await shot('8-exporting');check('minimise is blocked during export',!win.isMinimizable());
-  const result=await Promise.race([saved,wait(40000).then(()=>['timeout'])]);check('export saves an MP4',result[1]==='completed'&&result[0].endsWith('.mp4'),result);const top=fs.readFileSync(result[0]);check('MP4 is a standard file, index first',top.toString('latin1',4,8)==='ftyp'&&top.toString('latin1',top.readUInt32BE(0)+4,top.readUInt32BE(0)+8)==='moov'&&!top.includes('moof'));check('export keeps its frames',top.length>1e6,top.length);console.log('FILE',result[0]);
-  await wait(800);check('minimise is back after export',win.isMinimizable());await click('#menuButton');await shot('9-menu');
+  await click('#export');await wait(1000);await shot('8-export');check('export screen opens',await js(`document.getElementById('exportBox').open`));
+  const frames=await js(`(t=>t[1]*1800+t[2]*30+t[3])(document.getElementById('duration').textContent.split(':').map(Number))`);
+  win.minimize();await click('#startExport');let info='';for(let i=0;i<200&&!/Saved|failed/.test(info);i++){await wait(200);info=await js(`document.getElementById('exportInfo').textContent`)}
+  check('export saves an MP4',info.startsWith('Saved to')&&info.endsWith('.mp4'),info);const mp4=fs.readFileSync(info.slice(9));
+  check('MP4 is a standard file, index first',mp4.toString('latin1',4,8)==='ftyp'&&mp4.toString('latin1',mp4.readUInt32BE(0)+4,mp4.readUInt32BE(0)+8)==='moov'&&!mp4.includes('moof'));
+  const saved=mp4.readUInt32BE(mp4.indexOf('stsz')+12);check('export keeps every frame, even minimised',Math.abs(saved-frames)<=1,{saved,frames});
+  win.restore();win.showInactive();await click('#closeExport');check('export screen closes',!await js(`document.getElementById('exportBox').open||document.body.classList.contains('busy')`));await click('#menuButton');await shot('9-menu');
   win.setSize(1000,640);await wait(400);await shot('10-small');
  }catch(e){failed++;console.log('ERROR',e.stack)}
  console.log(failed?failed+' FAILED':'ALL PASSED');app.exit(failed?1:0)});

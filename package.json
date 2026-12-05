@@ -1,19 +1,20 @@
 {
   "name": "clip-studio",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Local talking-head video editor",
   "main": "main.cjs",
   "author": "Clip Studio",
   "scripts": {
     "start": "electron .",
-    "build": "esbuild src/transcribe.js --bundle --format=esm --platform=browser --outfile=dist/transcribe.js",
+    "build": "esbuild src/transcribe.js src/export.js --bundle --format=esm --platform=browser --outdir=dist",
     "package": "electron-builder --win portable"
   },
   "devDependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "electron": "^39.0.0",
     "electron-builder": "^26.0.0",
-    "@huggingface/transformers": "^3.8.1",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "mediabunny": "^1.66.5"
   },
   "build": {
     "appId": "local.clipstudio.editor",
@@ -24,6 +25,7 @@
     "files": [
       "dist/**/*",
       "main.cjs",
+      "preload.cjs",
       "package.json"
     ],
     "win": {

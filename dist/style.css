@@ -1,3 +1,4 @@
+@font-face{font-family:Metropolis;font-weight:600;src:url(fonts/metropolis-600.woff2)}
 :root{color-scheme:dark;--accent:#00c1cd;--bg:#191919;--panel:#262626;--raised:#333;--line:#171717;--text:#e4e4e4;--muted:#8d8d8d;--gutter:84px}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -139,6 +140,34 @@ dd input[type=number]{width:84px}
 
 .toast{position:fixed;right:20px;bottom:20px;z-index:30;max-width:380px;padding:10px 14px;border:1px solid #434343;border-radius:8px;background:#2d2d2d;box-shadow:0 10px 28px #0009;opacity:0;transform:translateY(8px);transition:opacity .15s,transform .15s;pointer-events:none}
 .toast.show{opacity:1;transform:none}
+
+.exportBox{width:880px;max-width:calc(100vw - 40px);max-height:calc(100vh - 40px);padding:0;border:1px solid #101010;border-radius:8px;background:var(--panel);color:var(--text);box-shadow:0 20px 60px #000b}
+.exportBox[open]{display:flex;flex-direction:column}
+.exportBox::backdrop{background:#0009}
+.exportBox h2{padding:13px 18px;border-bottom:1px solid #333;font-weight:600}
+.exportMain{display:flex;min-height:0}
+.coverSide{display:flex;flex:1;flex-direction:column;align-items:center;gap:14px;padding:26px 20px;min-width:0}
+.cover{position:relative;display:flex}
+.cover canvas{max-width:100%;max-height:min(440px,calc(100vh - 260px));border-radius:8px;background:#000}
+.cover button{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:5px;padding:3px 8px;background:#0009;font-weight:600}
+.cover button svg{width:16px;height:16px}
+#coverPick{display:grid;gap:6px;width:min(260px,100%);color:var(--muted);text-align:center}
+#exportOptions{width:400px;margin:0;padding:22px 24px 10px;border:0;overflow-y:auto}
+#exportOptions:disabled{opacity:.5}
+#exportOptions section{margin-top:16px;padding-top:14px;border-top:1px solid #383838}
+.field{display:flex;align-items:center;justify-content:space-between;min-height:42px}
+.field>select,.field>input,.field>.folder{width:200px;min-height:31px}
+.field input{padding:4px 9px;border:1px solid #414141;border-radius:5px;background:#303030;user-select:text}
+.folder{display:flex;gap:6px}
+.folder output{flex:1;min-width:0;padding:5px 9px;border-radius:5px;background:#303030;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.folder button{display:grid;place-items:center;width:32px;padding:0}
+.group{display:flex;align-items:center;gap:9px;min-height:32px;font-weight:600}
+.group input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+section:has(.group input:not(:checked)) .field{opacity:.4;pointer-events:none}
+.exportBox footer{display:flex;align-items:center;gap:10px;padding:14px 18px;border-top:1px solid #333}
+.exportBox footer p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.exportBox footer button{min-width:92px;min-height:34px;font-weight:600}
+.exportBox progress{width:200px;height:6px;accent-color:var(--accent)}
 
 /* While exporting, recording or transcribing, only Stop stays live. */
 body.busy main>*,body.busy #projectName,body.busy .menuWrap{pointer-events:none}

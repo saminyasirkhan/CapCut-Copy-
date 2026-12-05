@@ -3,10 +3,10 @@
 A desktop video editor for Windows, with a layout modelled on CapCut. Everything runs on your own PC.
 
 - Import several videos, then split, trim, reorder and delete clips on a timeline, with undo
-- One-click auto captions from English speech, in 10 styles. Works offline. Drag a caption to move it, double-click to edit it
+- One-click auto captions from English speech, in 11 styles. Works offline. Drag a caption to move it, double-click to edit it
 - Background music with separate volume controls
 - Camera recording
-- 9:16 and 16:9 export to MP4
+- 9:16 and 16:9 export, from 720P to 4K, with a choice of codec, bit rate, frame rate and cover
 
 ## Download
 
@@ -23,7 +23,6 @@ npm start
 
 ## Good to know
 
-- Exporting takes as long as the video lasts. Don't minimise the app while it exports.
 - Projects aren't saved when you close the app, so export first.
 
 ## Files
@@ -32,8 +31,11 @@ npm start
 | --- | --- |
 | `main.cjs` | Opens the window |
 | `dist/app.js` | The editor |
-| `dist/mp4.js` | Turns recordings into standard MP4 files |
+| `src/export.js` | Renders the finished video. `npm run build` bundles it into `dist/export.js` |
+| `preload.cjs` | Lets the editor save files to your PC |
 | `src/transcribe.js` | Speech recognition. `npm run build` bundles it into `dist/` |
 | `qa-app.cjs` | Tests the real app with real videos |
 
 Speech recognition uses [Transformers.js](https://github.com/huggingface/transformers.js) and OpenAI's [Whisper](https://github.com/openai/whisper) model, [converted by onnx-community](https://huggingface.co/onnx-community/whisper-base.en_timestamped).
+
+Exporting uses [Mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0). The TikTok caption style uses the public-domain Metropolis font.
