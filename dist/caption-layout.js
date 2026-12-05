@@ -1,17 +1,21 @@
-export function captionLayout(ctx,text,style,w,h,position,defaultY=.78){
+export function captionLayout(ctx,text,style,w,h,position,defaultY=.78,scale=1){
  const spacing=style.line||1.25;
- let size=Math.round(style.size?Math.min(w,h)*style.size:w*(style.small?.046:.06)),lines=[],width=0;
+ let size=Math.round(scale*(style.size?Math.min(w,h)*style.size:w*(style.small?.046:.06))),lines=[],width=0;
  const content=style.upper?text.toUpperCase():text;
  for(;;){
   ctx.font=`${style.italic?'italic ':''}${style.weight} ${size}px ${style.font}`;
-  lines=[];let line='';
-  for(const word of content.split(/\s+/)){
-   if(ctx.measureText(word).width>w*.82){
-    if(line){lines.push(line);line=''}
-    for(const char of word){if(ctx.measureText(line+char).width>w*.82&&line){lines.push(line);line=''}line+=char}
-   }else if(line&&ctx.measureText(line+' '+word).width>w*.82){lines.push(line);line=word}else line=line?line+' '+word:word;
+  lines=[];
+  for(const part of content.split('\n')){
+   let line='';
+   for(const word of part.trim().split(/\s+/)){
+    if(ctx.measureText(word).width>w*.82){
+     if(line){lines.push(line);line=''}
+     for(const char of word){if(ctx.measureText(line+char).width>w*.82&&line){lines.push(line);line=''}line+=char}
+    }else if(line&&ctx.measureText(line+' '+word).width>w*.82){lines.push(line);line=word}else line=line?line+' '+word:word;
+   }
+   if(line)lines.push(line);
   }
-  if(line)lines.push(line);if(!lines.length)lines=[''];
+  if(!lines.length)lines=[''];
   width=Math.max(...lines.map(t=>ctx.measureText(t).width));
   if(lines.length*size*spacing+size<=h*.9||size<=4)break;
   size=Math.max(4,Math.floor(size*.9));

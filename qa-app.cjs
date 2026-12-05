@@ -20,7 +20,7 @@ app.on('browser-window-created',(_,win)=>{
   const time=()=>js(`document.getElementById('time').textContent`);
   const rulerAt=async s=>{const p=await js(`(()=>{const r=document.getElementById('ruler').getBoundingClientRect();return {x:r.left+${s}*2*100**(document.getElementById('zoom').value/100),y:r.top+10}})()`);await press(p.x,p.y);await wait(600)};
   wc.debugger.attach();await cdp('DOM.enable');await cdp('Emulation.setFocusEmulationEnabled',{enabled:true});win.restore();win.setPosition(-6000,0);win.showInactive();await wait(700); // Off-screen, out of the tester's way.
-  await shot('1-empty');
+  await shot('0-home');await click('#createProject');await shot('1-empty');
   await files('#file',[v1,v2]);let n=await names();check('import two videos',n.length===2,n);await shot('2-imported');
   const px=await js(`(()=>{const c=document.getElementById('canvas');return [...c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data].slice(0,3)})()`);check('player shows the picture after import',px.some(v=>v>30),px);
   await rulerAt(2);check('click ruler moves playhead',(await time()).startsWith('00:00:02'),await time());
@@ -37,12 +37,19 @@ app.on('browser-window-created',(_,win)=>{
   await files('#musicFile',[song]);check('music shows on timeline',await js(`!!document.querySelector('.musicBlock')`));await shot('3-music');
   await rulerAt(1);await click('[data-tool=text]');await shot('4-text');await click('#add');
   await cdp('Input.insertText',{text:'this is my caption'});await wait(200);await js('document.activeElement.blur()');await wait(300);
-  check('caption typed and on timeline',await js(`document.querySelector('.textBlock')?.textContent`)==='this is my caption');await shot('5-caption');
-  const c=await js(`(()=>{const r=document.getElementById('canvas').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height*.78}})()`);
+  check('text typed and on timeline',await js(`document.querySelector('.layer')?.textContent`)==='this is my caption');await shot('5-caption');
+  const c=await js(`(()=>{const r=document.getElementById('canvas').getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height*.5}})()`);
   const m=(type,x,y)=>cdp('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:1,clickCount:1});
   await m('mousePressed',c.x,c.y);await m('mouseMoved',c.x,c.y-40);await m('mouseMoved',c.x,c.y-90);await m('mouseReleased',c.x,c.y-90);await shot('6-dragged');
   await rulerAt(0);await key(' ','Space',32);await wait(1500);const t1=await time();check('Space plays',t1>'00:00:01',t1);
   await wait(6500);const t2=await time();check('plays across cuts to the next clip',t2>'00:00:06',t2);await key(' ','Space',32);const t3=await time();await wait(400);check('Space pauses',t3===await time());
+  await rulerAt(1);await files('#overlayFile',[v2]);check('overlay video goes on top',await js(`document.querySelectorAll('#mediaLayers .layer').length`)===1);await shot('6b-overlay');
+  const clipCount=(await names()).length;
+  await js(`(()=>{const t=document.getElementById('clipTrack'),a=t.lastChild,b=t.getBoundingClientRect(),o={bubbles:true,cancelable:true,dataTransfer:new DataTransfer(),clientX:b.left+30,clientY:b.top-12};a.dispatchEvent(new DragEvent('dragstart',o));t.dispatchEvent(new DragEvent('dragover',o));t.dispatchEvent(new DragEvent('drop',o))})()`);await wait(1200);
+  check('dragging a clip up makes it an overlay',(await names()).length===clipCount-1&&await js(`document.querySelectorAll('#mediaLayers .layer').length`)===2);
+  const open=()=>js(`JSON.stringify([...document.querySelectorAll('.clip,.layer')].map(e=>e.textContent))`),had=await open();
+  await js(`document.getElementById('goHome').click()`);await wait(1200);check('project is on the home page',await js(`document.querySelectorAll('.project').length`)===1);
+  await click('.openProject');await wait(2500);check('project reopens as it was',await open()===had,[had,await open()]);
   await js(`(()=>{const r=document.getElementById('ratio');r.value='landscape';r.onchange()})()`);await shot('7-landscape');
   await click('#export');await wait(1000);await shot('8-export');check('export screen opens',await js(`document.getElementById('exportBox').open`));
   const frames=await js(`(t=>t[1]*1800+t[2]*30+t[3])(document.getElementById('duration').textContent.split(':').map(Number))`);

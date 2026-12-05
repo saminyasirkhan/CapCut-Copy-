@@ -1,6 +1,8 @@
 import {timeline,timelineCaptions,musicTime} from './timeline.js';
 import {captionLayout,canvasPoint} from './caption-layout.js';
 import {render,videoCodecs} from './export.js';
+import {freeName,loadProjects,onOpen} from './home.js';
+import {isOn,mediaBox,pictureOf,playLayers,rows} from './layers.js';
 
 const $=id=>document.getElementById(id);
 const video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d',{alpha:false});
@@ -10,9 +12,12 @@ const styles=[{name:'Classic',font:'Arial',weight:700},{name:'TikTok',font:'Metr
 
 // media: imported files. clips: pieces of them, in timeline order.
 // A clip's start/end and its captions' times are seconds in the source file.
-let media=[],clips=[],selected=-1,playhead=0,style=0;
+// layers: text, videos and photos on top, lowest first (see layers.js). style and colour are for auto captions.
+let media=[],clips=[],layers=[],selected=-1,playhead=0,style=0,colour='#ffffff',musicStart=0;
 let playing=false,switching=false,busy=false;
-const picked=new Set();
+const picked=new Set(); // selected clips and layers
+const pickedLayer=()=>layers.find(l=>picked.has(l));
+const now=()=>Math.min(playhead,Math.max(0,total()-.001));
 const current=()=>clips[selected];
 const total=()=>clips.reduce((sum,c)=>sum+c.end-c.start,0);
 const offsetOf=i=>timeline(clips)[i]?.offset||0;
@@ -34,15 +39,17 @@ $('stopTask').onclick=()=>stopTask?.();
 
 // ---------- Undo ----------
 const copyClip=c=>({...c,captions:c.captions.map(t=>({...t,position:t.position&&{...t.position}}))});
-const fingerprint=list=>JSON.stringify(list.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions]));
-let history=[[]],step=0;
+const copyLayer=l=>({...l,position:{...l.position}});
+const snapshot=()=>({clips:clips.map(copyClip),layers:layers.map(copyLayer),musicStart});
+const fingerprint=s=>JSON.stringify([s.clips.map(c=>[media.indexOf(c.src),c.start,c.end,c.captions]),s.layers.map(({src,...l})=>[media.indexOf(src),l]),s.musicStart]);
+let history=[snapshot()],step=0;
 function commit(){
- if(fingerprint(clips)===fingerprint(history[step]))return;
- history=[...history.slice(Math.max(0,step-99),step+1),clips.map(copyClip)];step=history.length-1;refreshButtons();
+ const state=snapshot();if(fingerprint(state)===fingerprint(history[step]))return;
+ history=[...history.slice(Math.max(0,step-99),step+1),state];step=history.length-1;refreshButtons();
 }
 async function travel(to){
  if(busy||!history[to])return;
- pause();step=to;clips=history[step].map(copyClip);picked.clear();await settle();
+ pause();step=to;clips=history[step].clips.map(copyClip);layers=history[step].layers.map(copyLayer);musicStart=history[step].musicStart;picked.clear();await settle();
 }
 $('undo').onclick=()=>travel(step-1);
 $('redo').onclick=()=>travel(step+1);
@@ -76,7 +83,8 @@ async function showClip(i,at){
 }
 // Dragging the playhead asks for many positions; only the newest one matters.
 let wanted=null,moving=null;
-function seekTo(t){
+async function seekTo(t){
+ if(!clips.length)return;
  wanted=clamp(t,0,total());
  return moving??=(async()=>{
   try{
@@ -90,7 +98,7 @@ function seekTo(t){
 }
 // Call after the clip list changes: redraws, then shows whatever is now under the playhead.
 async function settle(){
- for(const c of picked)if(!clips.includes(c))picked.delete(c);
+ for(const c of picked)if(!clips.includes(c)&&!layers.includes(c))picked.delete(c);
  if(!clips.length){selected=-1;playhead=0;video.pause();video.removeAttribute('src');video.load()}
  else selected=clamp(selected,0,clips.length-1);
  refresh();
@@ -100,7 +108,7 @@ async function settle(){
 
 // ---------- Playback ----------
 const music=new Audio();music.preload='auto';
-let musicURL=null,musicFile=null,audioContext,clipGain,musicGain;
+let musicURL=null,musicFile=null,musicPath='',audioContext,clipGain,musicGain;
 async function setupAudio(){
  audioContext??=new AudioContext();await audioContext.resume();
  if(!clipGain){
@@ -114,10 +122,10 @@ function setVolumes(){
 }
 $('voiceVolume').oninput=$('musicVolume').oninput=setVolumes;
 async function startMusic(){
- if(!musicURL)return;
+ if(!musicURL||playhead<musicStart)return;
  if(!Number.isFinite(music.duration))await once(music,'loadedmetadata');
- music.loop=$('musicLoop').checked;music.currentTime=musicTime(playhead,music.duration,music.loop);
- if(music.loop||playhead<music.duration)await music.play();
+ music.loop=$('musicLoop').checked;music.currentTime=musicTime(playhead-musicStart,music.duration,music.loop);
+ if(music.loop||playhead-musicStart<music.duration)await music.play();
 }
 function showPlaying(on){
  playing=on;$('play').querySelector('use').setAttribute('href',on?'#i-pause':'#i-play');$('play').setAttribute('aria-label',on?'Pause':'Play');
@@ -145,10 +153,12 @@ $('play').onclick=play;
 
 // ---------- Drawing ----------
 const activeCaption=()=>current()?.captions.find(c=>video.currentTime>=c.start&&video.currentTime<c.end);
-const boxFor=(c,out=ctx)=>captionLayout(out,c.text,styles[style],canvas.width,canvas.height,c.position,+$('position').value);
+// Text layers each have their own look. Auto captions share one.
+const isText=c=>'color' in c,lookOf=c=>isText(c)?[styles.find(s=>s.name===c.style)||styles[0],c.color]:[styles[style],colour];
+const boxFor=(c,out=ctx)=>c.src?mediaBox(c,canvas.width,canvas.height):captionLayout(out,c.text,lookOf(c)[0],canvas.width,canvas.height,c.position,+$('position').value,c.size);
 // zoom: how much bigger this canvas is than the player's. Shadows don't scale by themselves.
 function drawCaption(c,ctx,zoom=1){
- const s=styles[style],colour=$('color').value;ctx.save();ctx.scale(zoom,zoom);
+ const [s,colour]=lookOf(c);ctx.save();ctx.scale(zoom,zoom);
  const {size,lines,x,y,lh}=boxFor(c,ctx);ctx.textAlign='center';ctx.textBaseline='middle';
  lines.forEach((line,i)=>{
   const cy=y+(i-(lines.length-1)/2)*lh,width=ctx.measureText(line).width;
@@ -162,9 +172,14 @@ function drawCaption(c,ctx,zoom=1){
  });
  ctx.restore();
 }
+function drawText(out,caption,t,zoom){
+ if(caption)drawCaption(caption,out,zoom);
+ for(const l of layers)if(!l.src&&isOn(l,t))drawCaption(l,out,zoom);
+}
 const pad=n=>String(Math.floor(n)).padStart(2,'0');
 const timecode=t=>{const frames=Math.round(t*30);return [frames/108000,frames/1800%60,frames/30%60,frames%30].map(pad).join(':')};
 const short=t=>`${pad(Math.round(t)/60)}:${pad(Math.round(t)%60)}`;
+let before=0;
 function tick(){
  const w=canvas.width,h=canvas.height,c=current();
  if(c&&!switching&&!video.paused){
@@ -177,8 +192,14 @@ function tick(){
   ctx.fillStyle='#000';ctx.fillRect(0,0,w,h);
   const vw=video.videoWidth,vh=video.videoHeight,r=$('fit').value==='cover'?Math.max(w/vw,h/vh):Math.min(w/vw,h/vh);
   ctx.drawImage(video,(w-vw*r)/2,(h-vh*r)/2,vw*r,vh*r);
-  const caption=!video.srcObject&&activeCaption();if(caption)drawCaption(caption,ctx);
+  if(!video.srcObject){
+   for(const l of layers)if(l.src&&isOn(l,now())){const p=pictureOf(l),b=boxFor(l);if(p)ctx.drawImage(p,b.left,b.top,b.width,b.height)}
+   drawText(ctx,activeCaption(),now());
+  }
  }
+ playLayers(layers,now(),playing&&!video.paused,$('voiceVolume').value/100);
+ if(playing&&before<musicStart&&playhead>=musicStart)startMusic().catch(()=>{});
+ before=playhead;showSelection();
  $('time').textContent=timecode(playhead);
  $('playhead').style.transform=`translateX(${playhead*scale()}px)`;
  requestAnimationFrame(tick);
@@ -190,9 +211,10 @@ function followPlayhead(){
  const box=$('tracks'),x=playhead*scale()+$('lane').offsetLeft;
  if(x>box.scrollLeft+box.clientWidth-30||x<box.scrollLeft)box.scrollLeft=x-100;
 }
-function fitTimeline(){
- const room=($('tracks').clientWidth-160)*.9;
- if(total()*scale()>room)$('zoom').value=clamp(Math.log(room/total()/2)/Math.log(100)*100,0,100);
+// Zooms out when the video doesn't fit. A fresh one also zooms in, so short videos aren't tiny.
+function fitTimeline(isFresh){
+ const room=($('tracks').clientWidth-160)*.9,length=total();
+ if(room>0&&length&&(isFresh||length*scale()>room))$('zoom').value=clamp(Math.log(room/length/2)/Math.log(100)*100,0,85);
 }
 function block(className,text,left,width){
  const el=document.createElement('div');el.className=className;el.textContent=el.title=text;el.style.left=left+'px';el.style.width=Math.max(3,width)+'px';return el;
@@ -210,7 +232,7 @@ function refreshTimeline(){
    if(busy)return;
    if(e.ctrlKey||e.shiftKey){picked.has(c)?picked.delete(c):picked.add(c)}
    else{picked.clear();picked.add(c);pause();seekTo(offsetOf(i)+(e.clientX-el.getBoundingClientRect().left)/px).catch(err=>status(err.message))}
-   refreshTimeline();refreshButtons();
+   refreshTimeline();refreshButtons();refreshDetails();
   };
   el.ondragstart=e=>{dragged={clip:c};e.dataTransfer.effectAllowed='move'};el.ondragend=endDrag;
   return el;
@@ -222,10 +244,13 @@ function refreshTimeline(){
   el.onclick=()=>{if(busy)return;pause();seekTo(t.start+.01).catch(err=>status(err.message));openTool('captions','edit')};return el;
  }));
 
+ layerTrack($('textLayers'),layers.filter(l=>!l.src),29);layerTrack($('mediaLayers'),layers.filter(l=>l.src),43);
  $('musicTrack').hidden=!musicURL||!has;
  if(musicURL&&has){
-  const el=block('musicBlock','♫ '+$('musicName').textContent,0,($('musicLoop').checked||!music.duration?length:Math.min(length,music.duration))*px);
-  el.onclick=()=>openTool('audio','music');$('musicTrack').replaceChildren(el);
+  const song={start:musicStart,end:$('musicLoop').checked||!music.duration?length:Math.min(length,musicStart+music.duration)};
+  const el=block('musicBlock',$('musicName').textContent,song.start*px,(song.end-song.start)*px);
+  if(musicWave){el.style.backgroundImage=`url(${musicWave})`;el.style.backgroundSize=`${music.duration*px}px 100%`;el.style.backgroundRepeat=$('musicLoop').checked?'repeat-x':'no-repeat'}
+  draggable(el,song,()=>openTool('audio','music'),()=>{musicStart=song.start});$('musicTrack').replaceChildren(el);
  }
 
  const gap=[1,2,5,10,15,30,60,120,300,600].find(s=>s*px>=80)||1800,marks=[];
@@ -233,6 +258,43 @@ function refreshTimeline(){
  if(has)for(let t=0;t<=end;t+=gap){const m=document.createElement('span');m.textContent=short(t);m.style.left=t*px+'px';marks.push(m)}
  $('ruler').replaceChildren(...marks);
  $('lane').style.width=length*px+60+'px';
+}
+function layerTrack(track,list,height){
+ const placed=rows(list),top=Math.max(-1,...placed.map(p=>p.row)),px=scale();
+ track.hidden=!list.length||!clips.length;track.style.height=(top+1)*height-3+'px';
+ track.replaceChildren(...placed.map(({l,row})=>{
+  const el=block('layer'+(l.src?' media':'')+(picked.has(l)?' picked':''),l.src?l.src.name:l.text,l.start*px,(l.end-l.start)*px);
+  el.style.top=(top-row)*height+'px';
+  if(l.src){const name=document.createElement('span');name.textContent=l.src.name;el.replaceChildren(name);if(l.src.thumb)el.style.backgroundImage=`url(${l.src.thumb})`}
+  draggable(el,l,e=>{choose(l);seekTo(clamp((e.clientX-track.getBoundingClientRect().left)/px,l.start,l.end-.01)).catch(err=>status(err.message))});
+  return el;
+ }));
+}
+// Moves a layer's start without shifting what it shows.
+function trimStart(l,t){if(l.src)l.from+=t-l.start;l.start=t}
+// Drag a block to move it, or its ends to change its length. It sticks to the playhead and the ends of other things.
+function draggable(el,l,click,moveMusic){
+ el.onpointerdown=e=>{
+  if(busy||e.button)return;pause();
+  const px=scale(),box=el.getBoundingClientRect(),x=e.clientX,was={...l},length=l.end-l.start,video=l.src&&!l.src.image;
+  const marks=[0,total(),playhead,...timeline(clips).map(c=>c.offset),...layers.filter(o=>o!==l).flatMap(o=>[o.start,o.end])];
+  const pull=t=>{const near=marks.reduce((a,b)=>Math.abs(b-t)<Math.abs(a-t)?b:a);return Math.abs(near-t)*px<7?near-t:0};
+  const atEnd=!moveMusic&&box.right-x<8,atStart=!moveMusic&&!atEnd&&x-box.left<8;let moved=false;
+  el.setPointerCapture(e.pointerId);
+  el.onpointermove=m=>{
+   if(!moved&&Math.abs(m.clientX-x)<4)return;moved=true;
+   const by=(m.clientX-x)/px,start=was.start+by,end=was.end+by;
+   if(atStart)trimStart(l,clamp(start+pull(start),video?Math.max(0,was.start-was.from):0,was.end-.1));
+   else if(atEnd)l.end=clamp(end+pull(end),l.start+.1,video?Math.min(total(),l.start+l.src.duration-l.from):total());
+   else{l.start=clamp(start+(pull(start)||!moveMusic&&pull(end)),0,Math.max(0,total()-(moveMusic?.5:length)));l.end=l.start+length}
+   el.style.left=l.start*px+'px';el.style.width=(l.end-l.start)*px+'px';
+  };
+  el.onlostpointercapture=()=>{
+   el.onpointermove=el.onlostpointercapture=null;if(!moved)return click(e);
+   if(moveMusic)moveMusic();else{picked.clear();picked.add(l)}
+   commit();refresh();
+  };
+ };
 }
 $('zoom').oninput=refreshTimeline;
 for(const [id,by] of [['zoomOut',-8],['zoomIn',8]])$(id).onclick=()=>{$('zoom').value=+$('zoom').value+by;refreshTimeline();followPlayhead()};
@@ -244,20 +306,28 @@ $('ruler').onpointermove=e=>{if($('ruler').hasPointerCapture(e.pointerId))scrub(
 
 // ---------- Drag and drop: files, library items and clips all land on the timeline ----------
 let dragged=null;
-function endDrag(){dragged=null;$('dropLine').hidden=true;document.body.classList.remove('dropping')}
+function endDrag(){dragged=null;$('dropLine').hidden=$('overlayHint').hidden=true;document.body.classList.remove('dropping')}
 function dropIndex(x){
  const mid=[...$('clipTrack').children].findIndex(el=>{const r=el.getBoundingClientRect();return x<r.left+r.width/2});
  return mid<0?clips.length:mid;
 }
+const above=e=>clips.length&&$('tracks').contains(e.target)&&e.clientY<$('clipTrack').getBoundingClientRect().top;
 document.addEventListener('dragover',e=>{
  e.preventDefault();if(busy)return;
  document.body.classList.toggle('dropping',!dragged?.clip);
- const over=$('tracks').contains(e.target)&&clips.length;$('dropLine').hidden=!over;
+ const over=$('tracks').contains(e.target)&&clips.length&&!above(e);$('dropLine').hidden=!over;$('overlayHint').hidden=!above(e);
  if(over)$('dropLine').style.left=offsetOf(dropIndex(e.clientX))*scale()+(dropIndex(e.clientX)===clips.length?total()*scale():0)+'px';
 });
 document.addEventListener('dragleave',e=>{if(!e.relatedTarget)endDrag()});
 document.addEventListener('drop',e=>{
- e.preventDefault();const item=dragged,onTimeline=$('tracks').contains(e.target);endDrag();if(busy)return;
+ e.preventDefault();const item=dragged,onTimeline=$('tracks').contains(e.target),onTop=above(e);endDrag();if(busy)return;
+ if(onTop){
+  const t=Math.max(0,(e.clientX-$('clipTrack').getBoundingClientRect().left)/scale());
+  if(e.dataTransfer.files.length)addFiles([...e.dataTransfer.files],0,t);
+  else if(item?.media)addOverlay(item.media,t);
+  else if(item?.clip)liftClip(item.clip,t);
+  return;
+ }
  const at=onTimeline?dropIndex(e.clientX):clips.length;
  if(e.dataTransfer.files.length)addFiles([...e.dataTransfer.files],at);
  else if(item?.media&&onTimeline)insertMedia([item.media],at);
@@ -270,14 +340,21 @@ async function moveClip(c,to){
 }
 
 // ---------- Importing ----------
+async function inspectPhoto(file){
+ const url=URL.createObjectURL(file),image=new Image();image.src=url;
+ try{await image.decode()}catch{URL.revokeObjectURL(url);throw Error('This photo could not be opened. Try a JPG or PNG')}
+ const t=document.createElement('canvas');t.height=96;t.width=Math.max(1,Math.round(96*image.width/image.height));t.getContext('2d').drawImage(image,0,0,t.width,t.height);
+ return {file,url,name:file.name,path:desktop.pathOf(file)||await keep(file,file.name),duration:5,aspect:image.width/image.height,thumb:t.toDataURL('image/jpeg',.7),image};
+}
 async function inspect(file){
+ if(file.type.startsWith('image/'))return inspectPhoto(file);
  const el=document.createElement('video'),url=URL.createObjectURL(file);el.muted=true;el.preload='auto';
  try{
   const ready=once(el,'loadeddata');el.src=url;await ready;
   // Camera recordings don't store their length; jumping to the end reveals it.
   if(!Number.isFinite(el.duration)){const found=once(el,'durationchange');el.currentTime=1e10;await found}
   if(!(el.duration>0)||!el.videoWidth)throw Error('No video found in this file');
-  const item={file,url,name:file.name||'Camera recording',duration:el.duration,thumb:''};
+  const name=file.name||'Camera recording',item={file,url,name,path:file.name&&desktop.pathOf(file)||await keep(file,name),duration:el.duration,aspect:el.videoWidth/el.videoHeight,thumb:''};
   try{
    const seeked=once(el,'seeked',5000);el.currentTime=Math.min(1,el.duration/3);await seeked;
    const t=document.createElement('canvas');t.height=96;t.width=Math.round(96*el.videoWidth/el.videoHeight);
@@ -287,8 +364,16 @@ async function inspect(file){
  }catch(e){URL.revokeObjectURL(url);throw e}
  finally{el.removeAttribute('src');el.load()}
 }
-async function addFiles(files,at=clips.length){
+// Camera recordings aren't on the disk yet, and a saved project needs them to be.
+async function keep(file,name){
+ const {id,file:path}=await desktop.createFile(name+(file.type.startsWith('video/webm')?'.webm':''),true);
+ for(let at=0;at<file.size;at+=2**24)await desktop.writeFile(id,new Uint8Array(await file.slice(at,at+2**24).arrayBuffer()),at);
+ await desktop.finishFile(id);return path;
+}
+// onTop: the time to lay them over the main video, instead of adding them to it.
+async function addFiles(files,at=clips.length,onTop=null){
  if(busy||!files.length)return;
+ if(!project)await newProject(); // Dropped on the home page.
  const songs=files.filter(f=>f.type.startsWith('audio/')),videos=files.filter(f=>!f.type.startsWith('audio/')),added=[],errors=[];
  if(songs.length)setMusic(songs[0]);
  if(!videos.length)return;
@@ -296,14 +381,32 @@ async function addFiles(files,at=clips.length){
  try{for(const f of videos)try{added.push(await inspect(f))}catch(e){errors.push(`${f.name}: ${e.message}`)}}
  finally{lock(false)}
  media.push(...added);refreshMedia();
- if(added.length)await insertMedia(added,at);
+ const main=onTop===null?added.filter(m=>!m.image):[];
+ if(main.length)await insertMedia(main,at);
+ for(const m of added)if(!main.includes(m)&&!addOverlay(m,onTop??playhead))errors.push('Add a video first, then put photos and overlays on top of it');
  if(errors.length)status(errors.join('; '));else $('status').classList.remove('show');
+}
+function addLayer(l){
+ if(busy||!clips.length)return null;
+ pause();layers.push({id:Math.random(),size:1,position:{x:.5,y:.5},...l});choose(layers.at(-1));commit();return layers.at(-1);
+}
+function addOverlay(src,t){
+ const start=clamp(t,0,Math.max(0,total()-1)),size=Math.min(.5,.5*canvas.height/canvas.width*src.aspect);
+ return addLayer({src,from:0,volume:1,size,start,end:Math.min(total(),start+src.duration)});
+}
+// Takes a clip out of the main video and lays it on top.
+async function liftClip(c,t){
+ if(clips.length===1){status('The main video needs at least one clip. Import another to put on top of it.');return}
+ clips.splice(clips.indexOf(c),1);
+ const l=addOverlay(c.src,t);l.from=c.start;l.end=Math.min(total(),l.start+c.end-c.start);
+ // addLayer saved an undo step before the clip's own trim was applied.
+ history[step]=snapshot();await settle();
 }
 async function insertMedia(items,at){
  if(busy)return;pause();
  const fresh=items.map(src=>({src,start:0,end:src.duration,captions:[]}));
  clips.splice(at,0,...fresh);selected=at;playhead=offsetOf(at);picked.clear();picked.add(fresh[0]);
- commit();fitTimeline();await settle();
+ commit();fitTimeline(clips.length===fresh.length);await settle();
 }
 function refreshMedia(){
  $('mediaDrop').classList.toggle('hasMedia',media.length>0);
@@ -311,16 +414,32 @@ function refreshMedia(){
   const item=document.createElement('div'),thumb=document.createElement('div'),length=document.createElement('span'),add=document.createElement('button'),name=document.createElement('p');
   item.className='mediaItem';item.draggable=true;item.title=m.name;thumb.className='thumb';if(m.thumb)thumb.style.backgroundImage=`url(${m.thumb})`;
   length.textContent=short(m.duration);name.textContent=m.name;add.innerHTML='<svg><use href="#i-plus"/></svg>';add.title='Add to timeline';add.setAttribute('aria-label','Add '+m.name+' to timeline');
-  add.onclick=()=>insertMedia([m],clips.length);item.ondragstart=()=>{dragged={media:m}};item.ondragend=endDrag;
-  thumb.append(length,add);item.append(thumb,name);return item;
+  add.onclick=()=>m.image?addOverlay(m,playhead)||status('Add a video first. Photos go on top of it.'):insertMedia([m],clips.length);
+  const top=document.createElement('button');top.className='onTop';top.innerHTML='<svg><use href="#i-layers"/></svg>';top.title='Put on top of the video';top.setAttribute('aria-label',`Put ${m.name} on top of the video`);top.hidden=!!m.image;
+  top.onclick=()=>addOverlay(m,playhead)||status('Add a video first, then put others on top of it.');item.ondragstart=()=>{dragged={media:m}};item.ondragend=endDrag;
+  thumb.append(length,top,add);item.append(thumb,name);return item;
  }));
 }
 $('file').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
+const needVideo=action=>()=>clips.length?action():status('Import a video first, then put things on top of it.');
+$('addText').onclick=needVideo(()=>$('add').click());$('addOverlay').onclick=needVideo(()=>$('overlayFile').click());
+$('overlayFile').onchange=e=>{addFiles([...e.target.files],0,playhead);e.target.value=''};
 
+let musicWave='';
+async function drawWave(file){
+ const url=musicURL;
+ try{
+  const sound=(await new OfflineAudioContext(1,1,8000).decodeAudioData(await file.arrayBuffer())).getChannelData(0);
+  const c=document.createElement('canvas'),x=c.getContext('2d');c.width=clamp(Math.round(sound.length/400),1,16000);c.height=44;x.fillStyle='#3f8fd0';
+  const part=sound.length/c.width;
+  for(let i=0;i<c.width;i+=2){let peak=0;for(let n=Math.floor(i*part);n<(i+1)*part;n+=4)peak=Math.max(peak,Math.abs(sound[n]));x.fillRect(i,44-Math.max(1,peak*27),1,44)}
+  if(url===musicURL){musicWave=c.toDataURL();refreshTimeline()}
+ }catch{} // The music still plays without its picture.
+}
 function setMusic(file){
  if(busy)return;pause();if(musicURL)URL.revokeObjectURL(musicURL);
- musicFile=file;musicURL=file&&URL.createObjectURL(file);$('musicName').textContent=file?file.name:'No music added';$('removeMusic').disabled=!file;
- if(file){music.src=musicURL;openTool('audio','music')}else{music.removeAttribute('src');music.load()}
+ musicWave='';musicStart=0;musicFile=file;musicPath=file?desktop.pathOf(file):'';musicURL=file&&URL.createObjectURL(file);$('musicName').textContent=file?file.name:'No music added';$('removeMusic').disabled=!file;
+ if(file){music.src=musicURL;openTool('audio','music');drawWave(file)}else{music.removeAttribute('src');music.load()}
  refreshTimeline();
 }
 music.onerror=()=>{if(!musicURL)return;setMusic(null);status('That music file cannot be played. Try MP3, WAV, AAC or OGG.')};
@@ -331,7 +450,14 @@ $('removeMusic').onclick=()=>setMusic(null);
 // ---------- Cutting ----------
 const cutPoint=()=>{const c=current();if(!c)return null;const t=c.start+playhead-offsetOf(selected);return t>c.start+.05&&t<c.end-.05?t:null};
 async function cut(kind){
- const c=current(),t=cutPoint();if(busy)return;
+ const c=current(),t=cutPoint(),l=pickedLayer();if(busy)return;
+ if(l){
+  if(playhead<l.start+.05||playhead>l.end-.05){status('Move the playhead inside the selected layer first.');return}
+  pause();
+  if(kind==='split'){const right={...copyLayer(l),id:Math.random()};trimStart(right,playhead);layers.splice(layers.indexOf(l)+1,0,right)}
+  if(kind==='left')trimStart(l,playhead);else l.end=playhead;
+  commit();refresh();return;
+ }
  if(t===null){if(c)status('Move the playhead inside a clip first.');return}
  pause();
  if(kind==='split'){
@@ -349,7 +475,7 @@ async function removeClips(){
  pause();const gone=new Set(picked);
  // Keep the playhead on the same footage, or where the removed clip began.
  const keep=gone.has(current())?timeline(clips).filter((x,i)=>i<selected&&!gone.has(x.clip)).reduce((n,x)=>n+x.duration,0):playhead-timeline(clips).filter((x,i)=>i<selected&&gone.has(x.clip)).reduce((n,x)=>n+x.duration,0);
- clips=clips.filter(c=>!gone.has(c));picked.clear();playhead=keep;commit();await settle();
+ clips=clips.filter(c=>!gone.has(c));layers=layers.filter(l=>!gone.has(l));picked.clear();playhead=keep;commit();await settle();
 }
 $('remove').onclick=removeClips;
 for(const id of ['start','end'])$(id).onchange=async()=>{
@@ -367,13 +493,25 @@ function refreshButtons(){
  $('generate').disabled=$('autoCaptions').disabled=busy;
  $('remove').disabled=none||!picked.size;
  $('undo').disabled=busy||step===0;$('redo').disabled=busy||step===history.length-1;
- $('srt').disabled=none||!clips.some(c=>c.captions.length);
+ $('srt').disabled=none||!clips.some(c=>c.captions.length)&&layers.every(l=>l.src);showLook();
 }
+function choose(l){picked.clear();if(l)picked.add(l);refresh();if(l&&!l.src)openTool('text','styles')}
 function refreshDetails(){
- const c=current();
+ const c=current(),l=pickedLayer();
+ $('clipDetails').hidden=!!l;$('layerDetails').hidden=!l;
+ if(l){
+  $('layerTextRow').hidden=!!l.src;$('layerVolumeRow').hidden=!l.src||!!l.src.image;
+  if(!l.src&&document.activeElement!==$('layerText'))$('layerText').value=l.text;
+  $('layerSize').value=l.size*100;$('layerSizeValue').textContent=Math.round(l.size*100)+'%';
+  $('layerVolume').value=(l.volume??1)*100;$('layerVolumeValue').textContent=$('layerVolume').value+'%';
+ }
  $('filename').textContent=c?c.src.name:'No clip selected';$('clipLength').textContent=c?(c.end-c.start).toFixed(1)+' sec':'–';
  for(const id of ['start','end']){$(id).disabled=!c;$(id).value=c?+c[id].toFixed(2):''}
 }
+$('layerText').oninput=()=>{const l=pickedLayer();if(l)l.text=$('layerText').value};
+$('layerSize').oninput=()=>{const l=pickedLayer();if(l){l.size=$('layerSize').value/100;refreshDetails()}};
+$('layerVolume').oninput=()=>{const l=pickedLayer();if(l){l.volume=$('layerVolume').value/100;refreshDetails()}};
+$('layerText').onchange=$('layerSize').onchange=$('layerVolume').onchange=()=>{commit();refreshTimeline()};
 let listed=null;
 function refreshCaptions(){
  const c=listed=current(),list=$('captionList');
@@ -397,41 +535,65 @@ function refresh(){refreshTimeline();refreshButtons();refreshDetails();refreshCa
 // ---------- Captions ----------
 // The canvas doesn't load web fonts by itself.
 document.fonts.load('600 20px Metropolis').catch(()=>{});
+// Styles and colours change the selected text, or the auto captions when no text is selected.
+const pickedText=()=>layers.find(l=>!l.src&&picked.has(l));
+function showLook(){const [s,c]=lookOf(pickedText()||{});[...$('templates').children].forEach((el,i)=>el.classList.toggle('selected',styles[i]===s));$('color').value=c}
+function setStyle(i){const t=pickedText();if(t)t.style=styles[i].name;else style=i;commit();showLook()}
+$('color').oninput=()=>{const t=pickedText();if(t)t.color=$('color').value;else colour=$('color').value};
+$('color').onchange=commit;
 styles.forEach((s,i)=>{
- const b=document.createElement('button');b.textContent=s.name;b.style.fontFamily=s.font;b.style.fontWeight=s.weight;b.style.fontStyle=s.italic?'italic':'normal';b.className=i===0?'selected':'';
- b.onclick=()=>{style=i;[...$('templates').children].forEach((el,j)=>el.classList.toggle('selected',j===i))};$('templates').append(b);
+ const b=document.createElement('button');b.textContent=s.name;b.style.fontFamily=s.font;b.style.fontWeight=s.weight;b.style.fontStyle=s.italic?'italic':'normal';
+ b.onclick=()=>setStyle(i);$('templates').append(b);
 });
 $('add').onclick=()=>{
- const c=current();if(!c)return;pause();
- const at=clamp(video.currentTime,c.start,Math.max(c.start,c.end-.2)),t={start:at,end:Math.min(c.end,at+3),text:'Edit your caption'};
- c.captions.push(t);c.captions.sort((a,b)=>a.start-b.start);commit();refresh();openTool('captions','edit');
- const box=$('captionList').children[c.captions.indexOf(t)].querySelector('textarea');box.focus();box.select();
+ const start=clamp(playhead,0,Math.max(0,total()-1));
+ if(addLayer({text:'Your text',style:styles[style].name,color:colour,start,end:Math.min(total(),start+3)})){$('layerText').focus();$('layerText').select()}
 };
-$('resetPosition').onclick=()=>{const c=activeCaption();if(c){delete c.position;commit()}else status('Move the playhead to a caption first.')};
+$('resetPosition').onclick=()=>{const t=pickedText(),c=activeCaption();if(t){t.position={x:.5,y:.5};commit()}else if(c){delete c.position;commit()}else status('Move the playhead to a caption first.')};
 
 let drag=null,editing=null;
 const hit=(p,b)=>b&&p.x>=b.left&&p.x<=b.right&&p.y>=b.top&&p.y<=b.bottom;
-const captionAt=e=>{const c=activeCaption();return c&&hit(canvasPoint(canvas,e.clientX,e.clientY),boxFor(c))?c:null};
-function place(c,x,y){c.position={x:x/canvas.width,y:y/canvas.height};const b=boxFor(c);c.position={x:b.x/canvas.width,y:b.y/canvas.height}}
+// Whatever is on top under the mouse: text first, then captions, then overlay videos and photos.
+function itemAt(e){
+ const p=canvasPoint(canvas,e.clientX,e.clientY),on=layers.filter(l=>isOn(l,now())).reverse();
+ return [...on.filter(l=>!l.src),activeCaption(),...on.filter(l=>l.src)].find(c=>c&&hit(p,boxFor(c)))||null;
+}
+function place(c,x,y){c.position={x:clamp(x/canvas.width,0,1),y:clamp(y/canvas.height,0,1)};if(c.src)return;const b=boxFor(c);c.position={x:b.x/canvas.width,y:b.y/canvas.height}}
 canvas.onpointerdown=e=>{
- const c=captionAt(e);if(busy||e.button!==0||!c)return;
+ const c=itemAt(e);if(busy||e.button!==0)return;
+ if(picked.has(c)?picked.size>1:layers.includes(c)||pickedLayer())choose(layers.includes(c)?c:null);
+ if(!c)return;
  e.preventDefault();pause();canvas.focus({preventScroll:true});
  const p=canvasPoint(canvas,e.clientX,e.clientY),b=boxFor(c);drag={c,dx:p.x-b.x,dy:p.y-b.y};canvas.setPointerCapture(e.pointerId);canvas.style.cursor='grabbing';
 };
 canvas.onpointermove=e=>{
- if(!drag){canvas.style.cursor=captionAt(e)?'grab':'default';return}
+ if(!drag){canvas.style.cursor=itemAt(e)?'grab':'default';return}
  const p=canvasPoint(canvas,e.clientX,e.clientY);place(drag.c,p.x-drag.dx,p.y-drag.dy);
 };
 canvas.onlostpointercapture=()=>{if(drag){drag=null;canvas.style.cursor='grab';commit()}};
 canvas.ondblclick=e=>{
- const c=captionAt(e);if(busy||!c)return;
+ const c=itemAt(e);if(busy||!c||c.src)return;
  pause();editing=c;$('overlayEdit').hidden=false;$('overlayEdit').value=c.text;$('overlayEdit').focus();$('overlayEdit').select();
 };
 canvas.onkeydown=e=>{
- const move={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],c=activeCaption();if(busy||!move||!c)return;
+ const move={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key],c=pickedLayer()||activeCaption();if(busy||!move||!c)return;
  e.preventDefault();const by=e.shiftKey?20:4,b=boxFor(c);place(c,b.x+move[0]*by,b.y+move[1]*by);
 };
 canvas.onkeyup=e=>{if(e.key.startsWith('Arrow'))commit()};
+// The frame around the selected layer, with a corner to resize it by.
+function showSelection(){
+ const l=busy||playing?null:pickedLayer(),box=$('selectBox');box.hidden=!l||!isOn(l,now());if(box.hidden)return;
+ const b=boxFor(l),r=canvas.getBoundingClientRect(),s=$('stage').getBoundingClientRect(),k=Math.min(r.width/canvas.width,r.height/canvas.height);
+ const x=r.left-s.left+(r.width-canvas.width*k)/2,y=r.top-s.top+(r.height-canvas.height*k)/2;
+ Object.assign(box.style,{left:x+b.left*k+'px',top:y+b.top*k+'px',width:(b.right-b.left)*k+'px',height:(b.bottom-b.top)*k+'px'});
+}
+$('resize').onpointerdown=e=>{
+ const l=pickedLayer();if(busy||!l)return;e.preventDefault();
+ const r=$('selectBox').getBoundingClientRect(),far=m=>Math.hypot(m.clientX-r.left-r.width/2,m.clientY-r.top-r.height/2),from=far(e),size=l.size;
+ $('resize').setPointerCapture(e.pointerId);
+ $('resize').onpointermove=m=>{l.size=clamp(size*far(m)/from,.1,3);refreshDetails()};
+ $('resize').onlostpointercapture=()=>{$('resize').onpointermove=null;commit()};
+};
 $('overlayEdit').oninput=()=>{if(editing)editing.text=$('overlayEdit').value};
 $('overlayEdit').onblur=()=>{editing=null;$('overlayEdit').hidden=true;commit();refresh()};
 $('overlayEdit').onkeydown=e=>{if(e.key==='Enter'||e.key==='Escape')$('overlayEdit').blur()};
@@ -481,13 +643,12 @@ $('ratio').onchange=()=>{
 $('fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen().catch(e=>status(e.message));
 
 // ---------- Saving ----------
-const today=new Date();$('projectName').value=pad(today.getMonth()+1)+pad(today.getDate());
 $('projectName').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
 const saveName=ext=>($('projectName').value.replace(/[<>:"/\\|?*]/g,'').trim()||'clip-studio')+'.'+ext;
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 $('srt').onclick=()=>{
  const stamp=t=>new Date(t*1000).toISOString().slice(11,23).replace('.',',');
- download(new Blob([timelineCaptions(clips).map((c,i)=>`${i+1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}\n`).join('\n')],{type:'text/plain'}),saveName('srt'));
+ download(new Blob([[...timelineCaptions(clips),...layers.filter(l=>!l.src)].sort((a,b)=>a.start-b.start).map((c,i)=>`${i+1}\n${stamp(c.start)} --> ${stamp(c.end)}\n${c.text}\n`).join('\n')],{type:'text/plain'}),saveName('srt'));
 };
 
 // ---------- Export ----------
@@ -540,11 +701,11 @@ $('startExport').onclick=async()=>{
  try{
   const picture=cover&&new Uint8Array(await (await new Promise(r=>$('cover').toBlob(r,'image/jpeg',.92))).arrayBuffer());
   await render({
-   clips,create,signal:stop.signal,
+   clips,create,signal:stop.signal,layers:layers.filter(l=>l.src&&l.start<total()),
    video:$('videoOn').checked&&{format:$('format').value,codec:$('codec').value,width,height,fit:$('fit').value==='cover'?'cover':'contain',fps:+$('fps').value,bitrate:exportBitrate(),cover:picture},
    audio:$('audioOn').checked&&{format:$('audioFormat').value},
-   sound:{voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,loop:$('musicLoop').checked},
-   caption(out,clip,time){const c=clip.captions.find(c=>time>=c.start&&time<c.end);if(c)drawCaption(c,out,zoom)},
+   sound:{voice:$('voiceVolume').value/100,music:$('musicVolume').value/100,musicFile,musicStart,loop:$('musicLoop').checked},
+   text:(out,clip,time,t)=>drawText(out,clip.captions.find(c=>time>=c.start&&time<c.end),t,zoom),
    progress(done){$('exportProgress').value=done;$('exportInfo').textContent=`Exporting… ${Math.floor(done*100)}%`},
   });
   if(picture&&$('videoOn').checked)await (await create('cover.jpg')).write(picture,0);
@@ -576,13 +737,67 @@ $('record').onclick=async()=>{
  function closeCamera(){camera?.getTracks().forEach(t=>t.stop());video.srcObject=null;video.muted=false;switching=false;setStop();lock(false)}
 };
 
+// ---------- Projects ----------
+const choices=['ratio','fit','position','voiceVolume','musicVolume'],fresh=Object.fromEntries(choices.map(id=>[id,$(id).value]));
+let project=null,lastSave=''; // project: the open one's id, or null on the home page.
+const projectData=()=>({
+ name:$('projectName').value.trim()||'Untitled',length:total(),size:media.reduce((sum,m)=>sum+m.file.size,musicFile?.size||0),
+ choices:Object.fromEntries(choices.map(id=>[id,$(id).value])),style:styles[style].name,colour,musicLoop:$('musicLoop').checked,music:musicPath,musicStart,
+ media:media.map(({path,name,duration,aspect,thumb,image})=>({path,name,duration,aspect,thumb,photo:!!image})),
+ layers:layers.map(({src,id,...l})=>({...l,media:media.indexOf(src)})),
+ clips:clips.map(({src,start,end,captions})=>({media:media.indexOf(src),start,end,captions})),
+});
+function projectPicture(){
+ if(!clips.length||video.readyState<2)return media[0]?.thumb||'';
+ const c=document.createElement('canvas');c.width=320;c.height=320*canvas.height/canvas.width;c.getContext('2d').drawImage(canvas,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8);
+}
+function saveProject(){
+ if(!project||!media.length&&!musicFile)return;
+ const data=projectData(),text=JSON.stringify(data);if(text===lastSave)return;
+ const error=desktop.saveProject(project,{...data,thumb:projectPicture()});
+ if(error)status("This project couldn't be saved: "+error);else lastSave=text;
+}
+setInterval(saveProject,2000);addEventListener('beforeunload',saveProject);
+
+// Fills the editor with a saved project, or empties it.
+async function fill(saved,files=[]){
+ pause();project=null;await moving?.catch(()=>{});
+ for(const m of media)URL.revokeObjectURL(m.url);
+ const {choices:chosen=fresh,style:look,colour:ink='#ffffff',musicStart:songStart=0,musicLoop=true,name='',music:song}=saved||{};
+ for(const id of choices)$(id).value=chosen[id]??fresh[id];
+ media=[];clips=[];layers=[];picked.clear();colour=ink;
+ $('musicLoop').checked=musicLoop;$('ratio').onchange();setVolumes();style=Math.max(0,styles.findIndex(s=>s.name===look));
+ $('projectName').value=name;setMusic(song?files.at(-1):null);musicStart=songStart;
+ media=(saved?.media||[]).map(({photo,...m},i)=>{const url=URL.createObjectURL(files[i]);return {...m,file:files[i],url,image:photo?Object.assign(new Image(),{src:url}):undefined}});
+ clips=(saved?.clips||[]).map(({media:i,...c})=>({src:media[i],...c}));
+ layers=(saved?.layers||[]).map(({media:i,...l})=>({...l,id:Math.random(),...i>=0&&{src:media[i]}}));
+ selected=clips.length?0:-1;playhead=0;history=[snapshot()];step=0;
+ refreshMedia();openTool('media');document.body.classList.toggle('atHome',!saved);fitTimeline(true);await settle();
+}
+async function newProject(){
+ if(busy)return;saveProject();await loadProjects();
+ const now=new Date();await fill({name:freeName(pad(now.getMonth()+1)+pad(now.getDate()))});lastSave='';project=String(Date.now());
+}
+async function openProject(id){
+ if(busy)return;lock(true);
+ try{
+  const saved=await desktop.readProject(id),paths=[...saved.media.map(m=>m.path),...saved.music?[saved.music]:[]];
+  $('reopen').value='';const found=await desktop.openFiles(paths);if(!found)return;
+  const files=[...$('reopen').files];saved.media.forEach((m,i)=>{m.path=found[i]});
+  lock(false);await fill(saved,files);lastSave=JSON.stringify(projectData());project=id;
+ }catch(e){status("This project couldn't be opened: "+e.message)}
+ finally{lock(false)}
+}
+async function goHome(){if(busy)return;pause();saveProject();await fill(null);await loadProjects()}
+onOpen(openProject);$('createProject').onclick=$('newProject').onclick=newProject;$('goHome').onclick=goHome;
+
 // ---------- Keyboard ----------
 document.addEventListener('keydown',e=>{
- if(busy||e.target.matches('input:not([type=range]),textarea,select'))return;
+ if(busy||!project||e.target.matches('input:not([type=range]),textarea,select'))return;
  const key=e.key.toLowerCase(),ctrl=e.ctrlKey;
  const action=ctrl&&key==='z'?()=>travel(e.shiftKey?step+1:step-1):ctrl&&key==='y'?()=>travel(step+1):ctrl&&key==='b'?()=>cut('split'):ctrl?null
   :key===' '?play:key==='delete'||key==='backspace'?removeClips:key==='q'?()=>cut('left'):key==='w'?()=>cut('right'):null;
  if(action){e.preventDefault();if(!e.repeat)action()} // A held key must not delete clip after clip.
 });
 
-refresh();tick();
+refresh();tick();goHome();

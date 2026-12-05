@@ -3,7 +3,9 @@
 A desktop video editor for Windows, with a layout modelled on CapCut. Everything runs on your own PC.
 
 - Import several videos, then split, trim, reorder and delete clips on a timeline, with undo
+- Put text, videos and photos on top of your video, then drag them around, resize them and choose when they show
 - One-click auto captions from English speech, in 11 styles. Works offline. Drag a caption to move it, double-click to edit it
+- Projects save by themselves and are listed on the home page
 - Background music with separate volume controls
 - Camera recording
 - 9:16 and 16:9 export, from 720P to 4K, with a choice of codec, bit rate, frame rate and cover
@@ -23,7 +25,7 @@ npm start
 
 ## Good to know
 
-- Projects aren't saved when you close the app, so export first.
+- Projects point to your original videos, so don't delete those. If you move one, the app asks you where it went.
 
 ## Files
 
@@ -31,6 +33,8 @@ npm start
 | --- | --- |
 | `main.cjs` | Opens the window |
 | `dist/app.js` | The editor |
+| `dist/home.js` | The home page with your projects |
+| `dist/layers.js` | Text, videos and photos on top of the main video |
 | `src/export.js` | Renders the finished video. `npm run build` bundles it into `dist/export.js` |
 | `preload.cjs` | Lets the editor save files to your PC |
 | `src/transcribe.js` | Speech recognition. `npm run build` bundles it into `dist/` |

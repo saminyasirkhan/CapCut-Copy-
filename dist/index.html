@@ -7,7 +7,7 @@
 <title>Clip Studio</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="atHome">
 <svg class="sprite" aria-hidden="true">
  <symbol id="i-media" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="currentColor" stroke="none"/><path d="M10 9v6l5-3z" fill="#262626" stroke="none"/></symbol>
  <symbol id="i-audio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="10.5" cy="14.5" r="2"/><path d="M12.5 14.5V7.5l3 1.5"/></symbol>
@@ -27,6 +27,9 @@
  <symbol id="i-full" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6 6M10 20H4v-6M4 20l6-6"/></symbol>
  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor" stroke="none"/></symbol>
  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/></symbol>
+ <symbol id="i-copy" viewBox="0 0 24 24"><path d="M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4"/></symbol>
+ <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+ <symbol id="i-layers" viewBox="0 0 24 24"><path d="M4 9h11v10H4zM9 9V5h11v10h-5"/></symbol>
  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 6h6l2 2.5h9V18.5h-17z"/></symbol>
  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M6 14.5L16 4.5l3 3-10 10-4 1zM5 21.5h14"/></symbol>
  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15"/><path d="M7 4.5v15M17 4.5v15M3 9.5h4M3 14.5h4M17 9.5h4M17 14.5h4M7 12h10"/></symbol>
@@ -37,14 +40,31 @@
  <div class="menuWrap">
   <button id="menuButton" aria-haspopup="true" aria-expanded="false">Menu <svg><use href="#i-chevron"/></svg></button>
   <div id="menu" class="menu" hidden>
-   <button id="menuImport">Import media</button>
-   <button id="record">Record camera</button>
-   <button id="srt" disabled>Download subtitles (SRT)</button>
+   <div class="menuGroup"><button>File<svg><use href="#i-chevron"/></svg></button>
+    <div class="menu"><button id="newProject">New project</button><button id="menuImport">Import media</button><button id="record">Record camera</button><button data-press="export">Export</button><button id="srt" disabled>Download subtitles (SRT)</button></div>
+   </div>
+   <div class="menuGroup"><button>Edit<svg><use href="#i-chevron"/></svg></button>
+    <div class="menu"><button data-press="undo">Undo</button><button data-press="redo">Redo</button><button data-press="split">Split</button><button data-press="remove">Delete</button></div>
+   </div>
+   <button id="goHome">Back to home page</button>
+   <button id="quit">Quit</button>
   </div>
  </div>
  <input id="projectName" aria-label="Project name" spellcheck="false" maxlength="60">
  <button id="export" class="primary" disabled><svg><use href="#i-export"/></svg>Export</button>
 </header>
+
+<section id="home" class="home">
+ <button id="createProject"><svg><use href="#i-plus"/></svg>Create project</button>
+ <div class="homeBar">
+  <h1 id="projectsTitle">Projects</h1>
+  <label class="search"><svg><use href="#i-search"/></svg><input id="findProject" type="search" placeholder="Search" aria-label="Search projects"></label>
+  <button id="showTrash"><svg><use href="#i-trash"/></svg><span>Trash</span></button>
+ </div>
+ <div id="projectList" class="projectList"></div>
+ <p id="noProjects" class="muted"></p>
+ <input id="reopen" type="file" multiple hidden>
+</section>
 
 <main>
  <section class="library panel">
@@ -58,8 +78,8 @@
   <div class="tool" data-pane="media">
    <div class="rail"><button id="railImport">Import</button><button class="active">Media</button></div>
    <div class="toolContent" id="mediaDrop">
-    <label class="upload" for="file"><strong><span class="plus"><svg><use href="#i-plus"/></svg></span>Import</strong><span class="uploadHint">Drag and drop videos and audio files here</span></label>
-    <input id="file" type="file" accept="video/*,audio/*" multiple hidden>
+    <label class="upload" for="file"><strong><span class="plus"><svg><use href="#i-plus"/></svg></span>Import</strong><span class="uploadHint">Drag and drop videos, photos and audio files here</span></label>
+    <input id="file" type="file" accept="video/*,audio/*,image/*" multiple hidden>
     <div id="mediaList" class="mediaList"></div>
    </div>
   </div>
@@ -106,6 +126,7 @@
   <div class="panelHead"><h2>Player</h2></div>
   <div class="stage" id="stage">
    <canvas id="canvas" width="720" height="1280" tabindex="0" hidden aria-label="Video preview. Drag a caption to move it, double-click to edit, or use arrow keys to position."></canvas>
+   <div id="selectBox" class="selectBox" hidden><i id="resize" title="Drag to resize"></i></div>
    <input id="overlayEdit" aria-label="Edit caption on video" hidden>
   </div>
   <div class="transport">
@@ -128,6 +149,11 @@
     <dt><label for="start">Starts at:</label></dt><dd><input id="start" type="number" min="0" step="0.1" disabled> sec</dd>
     <dt><label for="end">Ends at:</label></dt><dd><input id="end" type="number" min="0" step="0.1" disabled> sec</dd>
    </dl>
+   <div id="layerDetails" hidden>
+    <label id="layerTextRow">Text<textarea id="layerText" rows="3"></textarea></label>
+    <label class="slider">Size <output id="layerSizeValue"></output><input id="layerSize" type="range" min="10" max="300"></label>
+    <label class="slider" id="layerVolumeRow">Sound <output id="layerVolumeValue"></output><input id="layerVolume" type="range" min="0" max="100"></label>
+   </div>
    <dl>
     <dt>Aspect ratio:</dt><dd id="ratioText">9:16</dd>
     <dt><label for="fit">Framing:</label></dt><dd><select id="fit"><option value="contain">Fit whole video</option><option value="cover">Fill the frame</option></select></dd>
@@ -145,6 +171,9 @@
    <button id="cutRight" class="icon" aria-label="Delete right of playhead" title="Delete right of playhead (W)" disabled><svg><use href="#i-cutright"/></svg></button>
    <button id="remove" class="icon" aria-label="Delete" title="Delete (Del)" disabled><svg><use href="#i-trash"/></svg></button>
    <i></i><button id="autoCaptions" class="labelled" title="Write captions from the speech in your video"><svg><use href="#i-captions"/></svg>Auto captions</button>
+   <button id="addText" class="labelled" title="Put text on top of the video"><svg><use href="#i-text"/></svg>Text</button>
+   <button id="addOverlay" class="labelled" title="Put a video or photo on top of the main one"><svg><use href="#i-layers"/></svg>Overlay</button>
+   <input id="overlayFile" type="file" accept="video/*,image/*" multiple hidden>
    <button id="stopTask" hidden>Stop</button>
    <span class="right">
     <button id="zoomOut" class="icon" aria-label="Zoom timeline out" title="Zoom out"><svg><use href="#i-zoomout"/></svg></button>
@@ -156,12 +185,15 @@
    <div id="lane" class="lane">
     <div id="ruler" class="ruler"></div>
     <div class="stack">
+     <div id="textLayers" class="track"></div>
      <div id="textTrack" class="track textTrack"></div>
+     <div id="mediaLayers" class="track"></div>
      <div id="clipTrack" class="track clipTrack"></div>
      <label id="emptyTrack" class="emptyTrack" for="file"><svg><use href="#i-film"/></svg>Drag material here and start to create</label>
      <div id="musicTrack" class="track musicTrack"></div>
     </div>
     <div id="dropLine" class="dropLine" hidden></div>
+    <p id="overlayHint" class="overlayHint" hidden>Drop here to put it on top of the video</p>
     <div id="playhead" class="playhead"></div>
    </div>
   </div>

@@ -2,15 +2,20 @@
 // this can't drop frames, whatever the window or the PC is doing.
 import {ALL_FORMATS,AudioBufferSink,AudioBufferSource,BlobSource,CanvasSink,CanvasSource,Input,MovOutputFormat,Mp4OutputFormat,Output,StreamTarget,WavOutputFormat,getEncodableVideoCodecs} from 'mediabunny';
 import {timeline} from '../dist/timeline.js';
+import {isOn,mediaBox} from '../dist/layers.js';
 
 const RATE=48000;
 export const videoCodecs=(width,height)=>getEncodableVideoCodecs(['avc','hevc','av1'],{width,height});
 
-// sound: {voice, music, musicFile, loop}, volumes 0 to 1.
-async function mix(clips,open,length,sound,signal){
+// sound: {voice, music, musicFile, musicStart, loop}, volumes 0 to 1.
+async function mix(clips,layers,open,length,sound,signal){
  const ctx=new OfflineAudioContext(2,Math.max(1,Math.ceil(length*RATE)),RATE);
  const play=(buffer,volume,at,loop=false)=>{const source=ctx.createBufferSource(),gain=ctx.createGain();source.buffer=buffer;source.loop=loop;gain.gain.value=volume;source.connect(gain).connect(ctx.destination);source.start(at)};
- for(const {clip,offset,duration} of timeline(clips)){
+ const parts=[
+  ...timeline(clips).map(({clip,offset,duration})=>({clip,offset,duration,volume:1})),
+  ...layers.filter(l=>!l.src.image&&l.volume).map(l=>({clip:{src:l.src,start:l.from,end:l.from+l.end-l.start},offset:l.start,duration:l.end-l.start,volume:l.volume})),
+ ];
+ for(const {clip,offset,duration,volume} of parts){
   const track=await (await open(clip.src.file)).getPrimaryAudioTrack();
   if(!track||!await track.canDecode())continue;
   let out,next=null;
@@ -22,9 +27,9 @@ async function mix(clips,open,length,sound,signal){
    next=at+buffer.length;
    if(at<out.length&&next>0)for(let ch=0;ch<out.numberOfChannels;ch++)out.copyToChannel(buffer.getChannelData(ch).subarray(Math.max(0,-at)),ch,Math.max(0,at));
   }
-  if(out)play(out,sound.voice,offset);
+  if(out)play(out,sound.voice*volume,offset);
  }
- if(sound.musicFile)play(await ctx.decodeAudioData(await sound.musicFile.arrayBuffer()),sound.music,0,sound.loop);
+ if(sound.musicFile)play(await ctx.decodeAudioData(await sound.musicFile.arrayBuffer()),sound.music,sound.musicStart,sound.loop);
  return ctx.startRendering();
 }
 const second=(audio,s)=>{
@@ -35,9 +40,10 @@ const second=(audio,s)=>{
 };
 
 // video: {format, codec, width, height, fit, fps, bitrate, cover} or null. audio: {format} or null.
-// create(extension) opens a file to write to. caption(ctx, clip, time) draws on top of a frame.
-export async function render({clips,video,audio,sound,caption,create,progress,signal}){
- const inputs=new Map(),outputs=[];
+// layers: the videos and photos on top. text(ctx, clip, time in clip, time on timeline) draws the words.
+// create(extension) opens a file to write to.
+export async function render({clips,layers,video,audio,sound,text,create,progress,signal}){
+ const inputs=new Map(),outputs=[],overlays=layers.map(l=>({l,frames:null}));
  const open=async file=>{if(!inputs.has(file))inputs.set(file,new Input({formats:ALL_FORMATS,source:new BlobSource(file)}));return inputs.get(file)};
  const start=async(extension,format,addTracks)=>{
   const file=await create(extension),output=new Output({format,target:new StreamTarget(new WritableStream({write:({data,position})=>file.write(data,position)}),{chunked:true})});
@@ -45,7 +51,7 @@ export async function render({clips,video,audio,sound,caption,create,progress,si
  };
  try{
   const length=clips.reduce((sum,c)=>sum+c.end-c.start,0),seconds=Math.ceil(length),packets=Math.ceil(length*RATE/1024)+100;
-  const mixed=await mix(clips,open,length,sound,signal);
+  const mixed=await mix(clips,layers,open,length,sound,signal);
   if(audio){
    const wav=audio.format==='wav',source=new AudioBufferSource(wav?{codec:'pcm-s16'}:{codec:'aac',bitrate:192000});
    const output=await start(audio.format,wav?new WavOutputFormat():new Mp4OutputFormat({fastStart:'reserve'}),o=>o.addAudioTrack(source,{maximumPacketCount:packets}));
@@ -60,6 +66,14 @@ export async function render({clips,video,audio,sound,caption,create,progress,si
     o.addVideoTrack(picture,{frameRate:fps,maximumPacketCount:frames+10});o.addAudioTrack(speech,{maximumPacketCount:packets});
     if(video.cover)o.setMetadataTags({images:[{data:video.cover,mimeType:'image/jpeg',kind:'coverFront'}]});
    });
+   // Each overlay video hands out its next frame whenever it's on screen.
+   const framesOf=async(l,from)=>{
+    const track=await (await open(l.src.file)).getPrimaryVideoTrack();
+    if(!track||!await track.canDecode())throw Error(`${l.src.name} can't be exported on this PC`);
+    const first=await track.getFirstTimestamp(),times=[];
+    for(let n=from;n<frames&&isOn(l,n/fps);n++)times.push(Math.max(first,l.from+n/fps-l.start)+.001);
+    return new CanvasSink(track,{width:Math.max(2,Math.round(mediaBox(l,width,height).width)),alpha:true,poolSize:2}).canvasesAtTimestamps(times);
+   };
    let f=0;const parts=timeline(clips);
    for(const [i,{clip,offset,duration}] of parts.entries()){
     const track=await (await open(clip.src.file)).getPrimaryVideoTrack();
@@ -71,7 +85,12 @@ export async function render({clips,video,audio,sound,caption,create,progress,si
     for await(const frame of sink.canvasesAtTimestamps(times)){
      signal.throwIfAborted();
      if(frame)ctx.drawImage(frame.canvas,0,0);
-     caption(ctx,clip,times[n++]);
+     for(const o of overlays)if(isOn(o.l,f/fps)){
+      const b=mediaBox(o.l,width,height);let picture=o.l.src.image;
+      if(!picture){o.frames??=await framesOf(o.l,f);picture=(await o.frames.next()).value?.canvas}
+      if(picture)ctx.drawImage(picture,b.left,b.top,b.width,b.height);
+     }
+     text(ctx,clip,times[n++],f/fps);
      if(f%fps===0){const part=second(mixed,f/fps);if(part)await speech.add(part)}
      await picture.add(f/fps,1/fps);f++;progress(f/frames);
     }
@@ -79,5 +98,5 @@ export async function render({clips,video,audio,sound,caption,create,progress,si
    await output.finalize();
   }
  }catch(e){for(const o of outputs)if(o.state!=='finalized')await o.cancel().catch(()=>{});throw e}
- finally{for(const i of inputs.values())i.dispose()}
+ finally{for(const o of overlays)await o.frames?.return();for(const i of inputs.values())i.dispose()}
 }
