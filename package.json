@@ -1,6 +1,6 @@
 {
   "name": "clip-studio",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Local talking-head video editor",
   "main": "main.cjs",
   "author": "Clip Studio",

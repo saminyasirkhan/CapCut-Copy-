@@ -1,0 +1,29 @@
+# Uploading a version tag (such as v1.5.0) builds the Windows app and publishes it on the Releases page.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm ci
+      - run: node node_modules/electron/install.js
+      - name: Build
+        run: |
+          Copy-Item node_modules/electron/dist 'Clip Studio' -Recurse
+          Rename-Item 'Clip Studio/electron.exe' 'Clip Studio.exe'
+          Rename-Item 'Clip Studio/LICENSE' 'LICENSE.electron.txt'
+          New-Item app -ItemType Directory | Out-Null
+          Copy-Item dist, main.cjs, package.json app -Recurse
+          npx asar pack app 'Clip Studio/resources/app.asar'
+          Compress-Archive 'Clip Studio' Clip-Studio-Windows.zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = "Download **Clip-Studio-Windows.zip** below, unzip it and open **Clip Studio.exe**.`n`nWindows may warn you because the app isn't signed. Choose More info, then Run anyway."
+          gh release create $env:GITHUB_REF_NAME Clip-Studio-Windows.zip --title "Clip Studio $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes $notes

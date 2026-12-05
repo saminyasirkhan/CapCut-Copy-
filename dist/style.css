@@ -47,7 +47,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:32.5fr 37.5fr 30fr;g
 .toolTabs button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;min-width:62px;padding:0 6px;background:none;font-size:12px}
 .toolTabs button:hover,.toolTabs .active{color:var(--accent)}
 .tool{flex:1;min-height:0;display:flex}
-.rail{flex:none;display:flex;flex-direction:column;gap:6px;width:104px;padding:12px 8px;border-right:1px solid var(--line)}
+.rail{flex:none;display:flex;flex-direction:column;gap:6px;width:118px;padding:12px 8px;border-right:1px solid var(--line)}
 .rail button{padding:6px 9px;background:none;text-align:left}
 .rail button:hover{background:#303030}
 .rail .active{background:#343434;color:var(--accent)}
@@ -113,6 +113,8 @@ dd input[type=number]{width:84px}
 .toolbar .right{margin-left:auto}
 .toolbar svg{width:19px;height:19px}
 #zoom{width:120px}
+.labelled{display:flex;align-items:center;gap:6px;padding:4px 10px 4px 7px;background:none}
+.labelled:hover{background:#3a3a3a}
 #stopTask{margin-left:10px;background:#b23b3b;color:#fff}
 .tracks{flex:1;min-height:0;display:flex;overflow:auto hidden}
 .lane{position:relative;flex:none;display:flex;flex-direction:column;min-width:calc(100% - var(--gutter));margin-left:var(--gutter);padding-right:40px}

@@ -91,10 +91,10 @@
   </div>
 
   <div class="tool" data-pane="captions" hidden>
-   <div class="rail"><button data-sub="auto" class="active">Auto</button><button data-sub="edit">Edit</button></div>
+   <div class="rail"><button data-sub="auto" class="active">Auto captions</button><button data-sub="edit">Edit</button></div>
    <div class="toolContent" data-subpane="auto">
-    <button id="generate" class="primary wide" disabled>Caption this clip</button>
-    <p class="muted">Turns English speech into captions on this PC. The first time, it downloads a speech model.</p>
+    <button id="generate" class="primary wide">Auto captions</button>
+    <p class="muted">Listens to your whole video and writes the captions for you. English only. Works offline.</p>
    </div>
    <div class="toolContent" data-subpane="edit" hidden><div id="captionList"></div></div>
   </div>
@@ -144,6 +144,7 @@
    <button id="cutLeft" class="icon" aria-label="Delete left of playhead" title="Delete left of playhead (Q)" disabled><svg><use href="#i-cutleft"/></svg></button>
    <button id="cutRight" class="icon" aria-label="Delete right of playhead" title="Delete right of playhead (W)" disabled><svg><use href="#i-cutright"/></svg></button>
    <button id="remove" class="icon" aria-label="Delete" title="Delete (Del)" disabled><svg><use href="#i-trash"/></svg></button>
+   <i></i><button id="autoCaptions" class="labelled" title="Write captions from the speech in your video"><svg><use href="#i-captions"/></svg>Auto captions</button>
    <button id="stopTask" hidden>Stop</button>
    <span class="right">
     <button id="zoomOut" class="icon" aria-label="Zoom timeline out" title="Zoom out"><svg><use href="#i-zoomout"/></svg></button>

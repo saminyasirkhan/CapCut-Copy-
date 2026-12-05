@@ -2,6 +2,8 @@ const {app,BrowserWindow,Menu,session}=require('electron');
 const path=require('path');
 // Exports freeze for a moment at the start when the graphics card encodes them; software encoding doesn't.
 app.commandLine.appendSwitch('disable-accelerated-video-encode');
+// Lets the speech model use several processor cores.
+app.commandLine.appendSwitch('enable-features','SharedArrayBuffer');
 app.whenReady().then(()=>{
  // No default menu: its Ctrl+R shortcut would reload the page and lose the edit.
  Menu.setApplicationMenu(null);

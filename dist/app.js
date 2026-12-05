@@ -364,7 +364,8 @@ for(const id of ['start','end'])$(id).onchange=async()=>{
 const openTool=(...names)=>document.dispatchEvent(new CustomEvent('showtool',{detail:names}));
 function refreshButtons(){
  const none=busy||!clips.length;
- for(const id of ['play','export','add','generate','split','cutLeft','cutRight'])$(id).disabled=none;
+ for(const id of ['play','export','add','split','cutLeft','cutRight'])$(id).disabled=none;
+ $('generate').disabled=$('autoCaptions').disabled=busy;
  $('remove').disabled=none||!picked.size;
  $('undo').disabled=busy||step===0;$('redo').disabled=busy||step===history.length-1;
  $('srt').disabled=none||!clips.some(c=>c.captions.length);
@@ -377,7 +378,7 @@ function refreshDetails(){
 let listed=null;
 function refreshCaptions(){
  const c=listed=current(),list=$('captionList');
- if(!c?.captions.length){const p=document.createElement('p');p.className='muted';p.textContent=c?'This clip has no captions yet. Use Auto, or add text from the Text tab.':'Import a video first.';list.replaceChildren(p);return}
+ if(!c?.captions.length){const p=document.createElement('p');p.className='muted';p.textContent=c?'This clip has no captions yet. Click Auto captions, or add text from the Text tab.':'Import a video first.';list.replaceChildren(p);return}
  list.replaceChildren(...c.captions.map((t,i)=>{
   const row=document.createElement('div');row.className='captionrow';
   for(const key of ['start','end']){
@@ -435,24 +436,41 @@ $('overlayEdit').onblur=()=>{editing=null;$('overlayEdit').hidden=true;commit();
 $('overlayEdit').onkeydown=e=>{if(e.key==='Enter'||e.key==='Escape')$('overlayEdit').blur()};
 
 let worker=null;
-$('generate').onclick=async()=>{
- const c=current();if(!c||busy)return;
- pause();lock(true);status('Reading audio…');
+// Sound of one clip, as the 16 kHz mono the speech model needs. Null when the file has no sound.
+async function speechOf(c,decoded){
+ if(!decoded.has(c.src)){
+  const ac=new AudioContext();
+  try{decoded.set(c.src,await ac.decodeAudioData(await c.src.file.arrayBuffer()))}catch{decoded.set(c.src,null)}finally{await ac.close()}
+ }
+ const sound=decoded.get(c.src);if(!sound)return null;
+ const length=c.end-c.start,off=new OfflineAudioContext(1,Math.ceil(length*16000),16000),source=off.createBufferSource();
+ source.buffer=sound;source.connect(off.destination);source.start(0,c.start,length);
+ return (await off.startRendering()).getChannelData(0);
+}
+async function autoCaption(){
+ if(busy)return;
+ if(!clips.length){status('Import a video first, then click Auto captions.');return}
+ pause();lock(true);const decoded=new Map();let stopped=false,found=0,stop;
+ const stopping=new Promise((_,reject)=>{stop=reject});stopping.catch(()=>{});
+ setStop('Stop captions',()=>{stopped=true;worker?.terminate();worker=null;stop(Error('stopped'))});
  try{
-  const ac=new AudioContext();let decoded;try{decoded=await ac.decodeAudioData(await c.src.file.arrayBuffer())}finally{await ac.close()}
-  const length=c.end-c.start,off=new OfflineAudioContext(1,Math.ceil(length*16000),16000),source=off.createBufferSource();
-  source.buffer=decoded;source.connect(off.destination);source.start(0,c.start,length);
-  const audio=(await off.startRendering()).getChannelData(0);worker??=new Worker('./transcribe.js',{type:'module'});
-  const result=await new Promise((resolve,reject)=>{
-   worker.onmessage=e=>{if(e.data.status)status(e.data.status);if(e.data.result)resolve(e.data.result);if(e.data.error)reject(Error(e.data.error))};
-   worker.onerror=e=>reject(Error(e.message));worker.postMessage({audio},[audio.buffer]);
-  });
-  c.captions=(result.chunks||[]).map(t=>({start:c.start+(t.timestamp[0]||0),end:c.start+(t.timestamp[1]??length),text:t.text.trim()})).filter(t=>t.text&&t.end>t.start);
-  commit();if(c.captions.length)openTool('captions','edit');
-  status(c.captions.length?'Captions added. Check the words before you export.':'No speech found in this clip.');
- }catch(e){status('Auto captions did not work: '+e.message+'. You can still add text yourself.')}
- finally{lock(false);refresh()}
-};
+  for(const [i,c] of clips.entries()){
+   status(clips.length>1?`Writing captions for clip ${i+1} of ${clips.length}…`:'Writing captions…');
+   const audio=await speechOf(c,decoded);if(stopped)break;if(!audio)continue;
+   worker??=new Worker('./transcribe.js',{type:'module'});
+   const lines=await Promise.race([stopping,new Promise((resolve,reject)=>{
+    worker.onmessage=e=>e.data.error?reject(Error(e.data.error)):resolve(e.data.lines);
+    worker.onerror=e=>reject(Error(e.message));worker.postMessage({audio},[audio.buffer]);
+   })]);
+   const fresh=lines.map(t=>({start:c.start+t.start,end:Math.min(c.end,c.start+t.end),text:t.text,auto:true})).filter(t=>t.end>t.start);
+   // Running it again replaces the earlier auto captions but keeps text you added yourself.
+   c.captions=[...c.captions.filter(t=>!t.auto),...fresh].sort((a,b)=>a.start-b.start);found+=fresh.length;
+  }
+  if(!stopped){status(found?'Captions added. Check the words before you export.':'No speech found in this video.');if(found)openTool('captions','edit')}
+ }catch(e){if(!stopped)status('Auto captions did not work: '+e.message)}
+ finally{if(stopped)status('Auto captions stopped.');commit();setStop();lock(false);refresh()}
+}
+$('generate').onclick=$('autoCaptions').onclick=autoCaption;
 
 // ---------- Canvas shape ----------
 $('ratio').onchange=()=>{

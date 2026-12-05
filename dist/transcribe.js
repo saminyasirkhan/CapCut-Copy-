@@ -13360,9 +13360,9 @@ var __webpack_modules__ = {
                   }
                   const first = args.at(1) ?? kwargs.get("first") ?? new BooleanValue(false);
                   const blank = args.at(2) ?? kwargs.get("blank") ?? new BooleanValue(false);
-                  const lines = operand.value.split("\n");
+                  const lines2 = operand.value.split("\n");
                   const indent = " ".repeat(width.value);
-                  const indented = lines.map(
+                  const indented = lines2.map(
                     (x, i) => !first.value && i === 0 || !blank.value && x.length === 0 ? x : indent + x
                   );
                   return new StringValue(indented.join("\n"));
@@ -25679,10 +25679,10 @@ var __webpack_modules__ = {
         [MODEL_FOR_IMAGE_FEATURE_EXTRACTION_MAPPING_NAMES, MODEL_TYPES.EncoderOnly]
       ];
       for (const [mappings, type] of MODEL_CLASS_TYPE_MAPPING) {
-        for (const [name, model] of mappings.values()) {
+        for (const [name, model2] of mappings.values()) {
           MODEL_TYPE_MAPPING.set(name, type);
-          MODEL_CLASS_TO_NAME_MAPPING.set(model, name);
-          MODEL_NAME_TO_CLASS_MAPPING.set(name, model);
+          MODEL_CLASS_TO_NAME_MAPPING.set(model2, name);
+          MODEL_NAME_TO_CLASS_MAPPING.set(name, model2);
         }
       }
       const CUSTOM_MAPPING = [
@@ -25704,10 +25704,10 @@ var __webpack_modules__ = {
         ["Gemma3nForConditionalGeneration", Gemma3nForConditionalGeneration, MODEL_TYPES.ImageAudioTextToText],
         ["SupertonicForConditionalGeneration", SupertonicForConditionalGeneration, MODEL_TYPES.Supertonic]
       ];
-      for (const [name, model, type] of CUSTOM_MAPPING) {
+      for (const [name, model2, type] of CUSTOM_MAPPING) {
         MODEL_TYPE_MAPPING.set(name, type);
-        MODEL_CLASS_TO_NAME_MAPPING.set(model, name);
-        MODEL_NAME_TO_CLASS_MAPPING.set(name, model);
+        MODEL_CLASS_TO_NAME_MAPPING.set(model2, name);
+        MODEL_NAME_TO_CLASS_MAPPING.set(name, model2);
       }
       const CUSTOM_ARCHITECTURES = /* @__PURE__ */ new Map([
         ["modnet", MODEL_FOR_IMAGE_SEGMENTATION_MAPPING_NAMES],
@@ -32605,10 +32605,10 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
          * @param {PreTrainedTokenizer} [options.tokenizer=null] The tokenizer used by the pipeline (if any).
          * @param {Processor} [options.processor=null] The processor used by the pipeline (if any).
          */
-        constructor({ task, model, tokenizer = null, processor = null }) {
+        constructor({ task, model: model2, tokenizer = null, processor = null }) {
           super();
           this.task = task;
-          this.model = model;
+          this.model = model2;
           this.tokenizer = tokenizer;
           this.processor = processor;
         }
@@ -34267,7 +34267,7 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
         // Add for backwards compatibility
         "embeddings": "feature-extraction"
       });
-      async function pipeline(task, model = null, {
+      async function pipeline(task, model2 = null, {
         progress_callback = null,
         config = null,
         cache_dir = null,
@@ -34285,9 +34285,9 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
         if (!pipelineInfo) {
           throw Error(`Unsupported pipeline: ${task}. Must be one of [${Object.keys(SUPPORTED_TASKS)}]`);
         }
-        if (!model) {
-          model = pipelineInfo.default.model;
-          console.log(`No model specified. Using default model: "${model}".`);
+        if (!model2) {
+          model2 = pipelineInfo.default.model;
+          console.log(`No model specified. Using default model: "${model2}".`);
         }
         const pretrainedOptions = {
           progress_callback,
@@ -34307,17 +34307,17 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
           ["model", pipelineInfo.model],
           ["processor", pipelineInfo.processor]
         ]);
-        const results = await loadItems(classes, model, pretrainedOptions);
+        const results = await loadItems(classes, model2, pretrainedOptions);
         results.task = task;
         (0, _utils_core_js__WEBPACK_IMPORTED_MODULE_5__.dispatchCallback)(progress_callback, {
           "status": "ready",
           "task": task,
-          "model": model
+          "model": model2
         });
         const pipelineClass = pipelineInfo.pipeline;
         return new pipelineClass(results);
       }
-      async function loadItems(mapping, model, pretrainedOptions) {
+      async function loadItems(mapping, model2, pretrainedOptions) {
         const result = /* @__PURE__ */ Object.create(null);
         const promises = [];
         for (const [name, cls] of mapping.entries()) {
@@ -34332,7 +34332,7 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
                   return;
                 }
                 try {
-                  resolve(await c.from_pretrained(model, pretrainedOptions));
+                  resolve(await c.from_pretrained(model2, pretrainedOptions));
                   return;
                 } catch (err) {
                   if (err.message?.includes("Unsupported model type")) {
@@ -34348,7 +34348,7 @@ ${fake_token_around_image}${global_img_token}` + image_token.repeat(image_seq_le
               reject(e);
             });
           } else {
-            promise = cls.from_pretrained(model, pretrainedOptions);
+            promise = cls.from_pretrained(model2, pretrainedOptions);
           }
           result[name] = promise;
           promises.push(promise);
@@ -47955,18 +47955,34 @@ var __webpack_exports__zeros = __webpack_exports__.zeros;
 var __webpack_exports__zeros_like = __webpack_exports__.zeros_like;
 
 // src/transcribe.js
-__webpack_exports__env.allowLocalModels = false;
+__webpack_exports__env.allowRemoteModels = false;
+__webpack_exports__env.allowLocalModels = true;
+__webpack_exports__env.useBrowserCache = false;
+__webpack_exports__env.localModelPath = new URL("./models/", import.meta.url).href;
 __webpack_exports__env.backends.onnx.wasm.wasmPaths = new URL("./vendor/", import.meta.url).href;
-__webpack_exports__env.backends.onnx.wasm.numThreads = 1;
-var transcriber;
+__webpack_exports__env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(4, navigator.hardwareConcurrency >> 1));
+function lines(words) {
+  const out = [];
+  for (const { text, timestamp: [start, end] } of words) {
+    const last = out.at(-1), word = text.trim();
+    if (!word) continue;
+    if (last && start - last.end < 0.6 && !/[.?!]$/.test(last.text) && (last.text + " " + word).length <= 26) {
+      last.text += " " + word;
+      last.end = end ?? start + 0.4;
+    } else out.push({ text: word, start, end: end ?? start + 0.4 });
+  }
+  out.forEach((l, i) => {
+    const next = out[i + 1];
+    if (next && next.start - l.end < 0.6) l.end = next.start;
+  });
+  return out;
+}
+var model;
 self.onmessage = async ({ data }) => {
   try {
-    transcriber ??= await __webpack_exports__pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en", { device: "wasm", dtype: "q8", progress_callback: (p) => {
-      if (p.status === "progress") self.postMessage({ status: `Downloading speech model\u2026 ${Math.round(p.progress)}% (${p.file})` });
-    } });
-    self.postMessage({ status: "Transcribing speech locally\u2026 this may take a few minutes." });
-    const result = await transcriber(data.audio, { return_timestamps: true, chunk_length_s: 30, stride_length_s: 5 });
-    self.postMessage({ result });
+    model ??= __webpack_exports__pipeline("automatic-speech-recognition", "whisper-base.en", { device: "wasm", dtype: "q8" });
+    const result = await (await model)(data.audio, { return_timestamps: "word", chunk_length_s: 30, stride_length_s: 5 });
+    self.postMessage({ lines: lines(result.chunks || []) });
   } catch (e) {
     self.postMessage({ error: e.message });
   }
